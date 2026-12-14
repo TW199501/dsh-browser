@@ -5,6 +5,11 @@ import { BrowserNavigationControlRow } from '../renderer/components/browser-pane
 import { clearBrowserRendererHost, setBrowserRendererHost } from '../renderer/i18n'
 import type { BrowserRendererHost } from '../renderer/host-context'
 import { getBrowserViewportPreset } from '../shared/browser-viewport-presets'
+import {
+  GRAB_BUDGET,
+  type BrowserGrabPayload,
+  type BrowserPageAnnotation,
+} from '../shared/browser-grab-types'
 import type {
   BrowserHistoryEntry,
   BrowserViewportPresetId,
@@ -14,7 +19,16 @@ import { AddressBar } from './address-bar'
 import { getDesktopBrowserBridge } from './bridge'
 import { BrowserContextMenu } from './browser-context-menu'
 import { BrowserToolsMenu } from './browser-tools-menu'
+import {
+  AnnotationComposer,
+  AnnotationsTray,
+  GrabResultPanel,
+  PickBanner,
+} from './capture-panel'
+import { copyTextToClipboard, pngDataUrlToBlob } from './clipboard'
+import { DrawOverlay } from './draw-overlay'
 import { FindBar } from './find-bar'
+import { buildGuestOverlayScript, parseGrabSelection } from './grab'
 import {
   loadBrowserHistory,
   recordBrowserHistoryEntry,
@@ -31,6 +45,9 @@ import type {
   BrowserContextMenuRequest,
   BrowserPagePatch,
   BrowserPageState,
+  CapturedScreenshot,
+  DeliverResult,
+  DshInputActions,
   LeasedWebviewController,
   Translator,
 } from './types'
@@ -39,6 +56,8 @@ import { useLeasedWebview } from './use-leased-webview'
 export interface OrcaBrowserProps {
   t: Translator
   host: BrowserRendererHost
+  inputActions?: DshInputActions
+  onAttachImage?: (blob: Blob, name: string) => Promise<boolean>
 }
 
 interface WorkspaceState {
@@ -52,34 +71,16 @@ type WorkspaceAction =
   | { type: 'patch'; id: string; patch: BrowserPagePatch }
   | { type: 'close'; id: string; replacement: BrowserPageState }
 
+type ElementPickState =
+  | { mode: 'grab' | 'annotate'; pageId: string; phase: 'selecting' }
+  | { mode: 'grab' | 'annotate'; pageId: string; phase: 'result'; payload: BrowserGrabPayload }
+  | { mode: 'grab' | 'annotate'; pageId: string; phase: 'error'; error: string }
+
 function newPageId(): string {
   try {
     return globalThis.crypto.randomUUID()
   } catch {
     return `orca-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
-  }
-}
-
-async function copyTextToClipboard(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return
-  } catch {
-    // Fall through to the legacy path; some embedded origins lack the async API.
-  }
-  try {
-    const area = document.createElement('textarea')
-    area.value = text
-    area.style.position = 'fixed'
-    area.style.left = '-9999px'
-    area.style.opacity = '0'
-    document.body.appendChild(area)
-    area.focus()
-    area.select()
-    document.execCommand('copy')
-    area.remove()
-  } catch (error) {
-    console.warn('tw-dsh-browser: could not copy text', error)
   }
 }
 
@@ -216,7 +217,9 @@ function BrowserPageGuest(props: {
     >
       <div
         ref={frameRef}
-        className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden"
+        className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${
+          preset === null ? '' : 'items-center justify-center'
+        }`}
       >
         <div
           ref={containerRef}
@@ -252,7 +255,7 @@ function BrowserPageGuest(props: {
 let mountedBrowserBodies = 0
 
 export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
-  const { t, host } = props
+  const { t, host, inputActions, onAttachImage } = props
   setBrowserRendererHost(host)
 
   const [bridge] = useState(getDesktopBrowserBridge)
@@ -273,8 +276,19 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     pageId: string
     request: BrowserContextMenuRequest
   } | null>(null)
+  const [elementPick, setElementPick] = useState<ElementPickState | null>(null)
+  const [annotationsByPage, setAnnotationsByPage] = useState<Record<string, BrowserPageAnnotation[]>>({})
+  const [annotationsOpen, setAnnotationsOpen] = useState(false)
+  const [drawState, setDrawState] = useState<{
+    pageId: string
+    screenshot: CapturedScreenshot
+  } | null>(null)
+  const [captureNotice, setCaptureNotice] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const elementPickRef = useRef<ElementPickState | null>(null)
+  const pickSeqRef = useRef(0)
+  const activeIdRef = useRef('')
   const focusNextAddressRef = useRef(true)
   const previousActiveIdRef = useRef<string | null>(null)
   const controllersRef = useRef(new Map<string, LeasedWebviewController>())
@@ -299,6 +313,12 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
 
   const patchPage = useCallback((id: string, patch: BrowserPagePatch): void => {
     dispatch({ type: 'patch', id, patch })
+    // Annotations point at the previous DOM; a real URL change makes them stale.
+    if (patch.url !== undefined) {
+      setAnnotationsByPage((current) =>
+        (current[id]?.length ?? 0) === 0 ? current : { ...current, [id]: [] },
+      )
+    }
   }, [])
 
   const activePage = state.pages.find((page) => page.id === state.activeId) ?? state.pages[0]
@@ -310,6 +330,9 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     contextMenu === null ? undefined : state.pages.find((page) => page.id === contextMenu.pageId)
   const contextController =
     contextMenu === null ? undefined : controllersRef.current.get(contextMenu.pageId)
+  const activeAnnotations = annotationsByPage[activeId] ?? []
+  elementPickRef.current = elementPick
+  activeIdRef.current = activeId
 
   useEffect(() => {
     const activeChanged = previousActiveIdRef.current !== activeId
@@ -330,6 +353,17 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
   useEffect(() => {
     setFindOpen(false)
     setContextMenu(null)
+    setAnnotationsOpen(false)
+    setDrawState(null)
+    const pending = elementPickRef.current
+    if (pending !== null && pending.pageId !== activeId) {
+      pickSeqRef.current += 1
+      void controllersRef.current
+        .get(pending.pageId)
+        ?.executeJavaScript(buildGuestOverlayScript('teardown'))
+        .catch(() => {})
+      setElementPick(null)
+    }
   }, [activeId])
 
   useEffect(() => {
@@ -414,6 +448,17 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     }
     setAddressError(null)
     setContextMenu(null)
+    const pendingPick = elementPickRef.current
+    if (pendingPick !== null) {
+      pickSeqRef.current += 1
+      void controllersRef.current
+        .get(pendingPick.pageId)
+        ?.executeJavaScript(buildGuestOverlayScript('teardown'))
+        .catch(() => {})
+      setElementPick(null)
+    }
+    setDrawState(null)
+    setAnnotationsOpen(false)
     setDraft(result.url)
     controller.navigate(result.url)
     return true
@@ -422,6 +467,171 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
   const submitAddress = (): void => {
     navigateActiveTo(draft)
   }
+
+  const cancelElementPick = (): void => {
+    pickSeqRef.current += 1
+    const pending = elementPickRef.current
+    if (pending !== null) {
+      void controllersRef.current
+        .get(pending.pageId)
+        ?.executeJavaScript(buildGuestOverlayScript('teardown'))
+        .catch(() => {})
+    }
+    setElementPick(null)
+  }
+
+  const startElementPick = (mode: 'grab' | 'annotate'): void => {
+    const controller = controllersRef.current.get(activeId)
+    if (controller === undefined) {
+      setCaptureNotice(t('capture.noController'))
+      return
+    }
+    if (activePage === undefined || !activePage.started) {
+      setCaptureNotice(t('capture.noPage'))
+      return
+    }
+    const pageId = activeId
+    const previous = elementPickRef.current
+    pickSeqRef.current += 1
+    const seq = pickSeqRef.current
+    const previousController =
+      previous === null ? undefined : controllersRef.current.get(previous.pageId)
+    setElementPick({ mode, pageId, phase: 'selecting' })
+    setAnnotationsOpen(false)
+    setDrawState(null)
+    setContextMenu(null)
+    setFindOpen(false)
+    setCaptureNotice(null)
+
+    void (async () => {
+      try {
+        if (previousController !== undefined) {
+          await previousController
+            .executeJavaScript(buildGuestOverlayScript('teardown'))
+            .catch(() => {})
+          if (seq !== pickSeqRef.current) return
+        }
+        await controller.executeJavaScript(buildGuestOverlayScript('arm'))
+        if (seq !== pickSeqRef.current) return
+        const raw = await controller.executeJavaScript<unknown>(buildGuestOverlayScript('awaitClick'))
+        if (seq !== pickSeqRef.current) return
+        void controller.executeJavaScript(buildGuestOverlayScript('teardown')).catch(() => {})
+        const outcome = parseGrabSelection(raw)
+        if (outcome.kind === 'cancelled') {
+          setElementPick(null)
+          return
+        }
+        if (outcome.kind === 'invalid') {
+          setElementPick({ mode, pageId, phase: 'error', error: t('capture.invalid') })
+          return
+        }
+        setElementPick({ mode, pageId, phase: 'result', payload: outcome.payload })
+      } catch (error) {
+        if (seq !== pickSeqRef.current) return
+        const message = error instanceof Error ? error.message : String(error)
+        if (message === 'cancelled') {
+          setElementPick(null)
+          return
+        }
+        setElementPick({
+          mode,
+          pageId,
+          phase: 'error',
+          error: t('capture.error', { message }),
+        })
+      }
+    })()
+  }
+
+  const startDraw = (): void => {
+    const controller = controllersRef.current.get(activeId)
+    if (controller === undefined) {
+      setCaptureNotice(t('capture.noController'))
+      return
+    }
+    if (activePage === undefined || !activePage.started) {
+      setCaptureNotice(t('capture.noPage'))
+      return
+    }
+    cancelElementPick()
+    setAnnotationsOpen(false)
+    setContextMenu(null)
+    setFindOpen(false)
+    setCaptureNotice(null)
+    const pageId = activeId
+    void (async () => {
+      const screenshot = await controller.captureScreenshot()
+      if (activeIdRef.current !== pageId) return
+      if (screenshot === null) {
+        setCaptureNotice(t('draw.loadFailed'))
+        return
+      }
+      setDrawState({ pageId, screenshot })
+    })()
+  }
+
+  const deliverText = async (text: string): Promise<DeliverResult> => {
+    if (inputActions !== undefined) {
+      try {
+        const span = inputActions.captureInsertion()
+        if (inputActions.insertText(text, span)) return 'inserted'
+      } catch (error) {
+        console.warn('tw-dsh-browser: could not insert into the chat draft', error)
+      }
+    }
+    return (await copyTextToClipboard(text)) ? 'copied' : 'failed'
+  }
+
+  const attachGrabScreenshot = async (
+    pageId: string,
+    payload: BrowserGrabPayload,
+  ): Promise<boolean> => {
+    const controller = controllersRef.current.get(pageId)
+    if (controller === undefined || onAttachImage === undefined) return false
+    const screenshot = await controller.captureScreenshot(payload.target.rectViewport)
+    if (screenshot === null) return false
+    const blob = await pngDataUrlToBlob(screenshot.dataUrl)
+    if (blob === null) return false
+    return await onAttachImage(blob, 'browser-grab.png')
+  }
+
+  const addAnnotation = (
+    pageId: string,
+    payload: BrowserGrabPayload,
+    comment: string,
+  ): boolean => {
+    const previous = annotationsByPage[pageId] ?? []
+    if (previous.length >= GRAB_BUDGET.annotationsMaxPerPage) return false
+    const annotation: BrowserPageAnnotation = {
+      id: newPageId(),
+      browserPageId: pageId,
+      comment: comment.slice(0, GRAB_BUDGET.annotationCommentMaxLength),
+      intent: 'change',
+      priority: 'important',
+      createdAt: new Date().toISOString(),
+      payload: { ...payload, screenshot: null },
+    }
+    setAnnotationsByPage((current) => ({
+      ...current,
+      [pageId]: [...(current[pageId] ?? []), annotation],
+    }))
+    return true
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      if (elementPickRef.current?.phase !== 'selecting') return
+      event.preventDefault()
+      event.stopPropagation()
+      cancelElementPick()
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      pickSeqRef.current += 1
+    }
+  }, [])
 
   if (bridge === undefined) {
     return (
@@ -498,6 +708,17 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
           selectedProfileId={selectedProfileId}
           onSelectProfile={selectProfile}
           onCreateProfile={createProfile}
+          annotationCount={activeAnnotations.length}
+          onStartGrab={() => startElementPick('grab')}
+          onStartAnnotate={() => startElementPick('annotate')}
+          onStartDraw={startDraw}
+          onOpenAnnotations={() => {
+            cancelElementPick()
+            setDrawState(null)
+            setFindOpen(false)
+            setContextMenu(null)
+            setAnnotationsOpen(true)
+          }}
         />
       </BrowserNavigationControlRow>
       {activeError !== null && (
@@ -506,6 +727,14 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
           className="flex flex-none items-start border-b border-border bg-background px-3 py-1.5 text-xs leading-5 text-destructive"
         >
           <span className="min-w-0 flex-1 break-words">{activeError}</span>
+        </div>
+      )}
+      {captureNotice !== null && (
+        <div
+          role="status"
+          className="flex flex-none items-start border-b border-border bg-background px-3 py-1.5 text-xs leading-5 text-muted-foreground"
+        >
+          <span className="min-w-0 flex-1 break-words">{captureNotice}</span>
         </div>
       )}
       <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -519,9 +748,10 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             onPatch={(patch) => patchPage(page.id, patch)}
             registerController={registerController}
             onOpenRequested={(url) => openPage(url, false)}
-            onContextMenuRequest={(request) =>
+            onContextMenuRequest={(request) => {
+              if (elementPickRef.current !== null || drawState !== null) return
               setContextMenu({ pageId: page.id, request })
-            }
+            }}
           />
         ))}
         {findOpen && (
@@ -530,6 +760,79 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             controller={activeController}
             t={t}
             onClose={() => setFindOpen(false)}
+          />
+        )}
+        {elementPick !== null && elementPick.phase === 'selecting' && (
+          <PickBanner mode={elementPick.mode} t={t} onCancel={cancelElementPick} />
+        )}
+        {elementPick !== null && elementPick.phase === 'error' && (
+          <div
+            role="alert"
+            className="absolute inset-x-2 top-2 z-50 flex items-start gap-2 rounded-lg border border-border bg-popover px-3 py-2 text-xs text-destructive shadow-lg"
+          >
+            <span className="min-w-0 flex-1 break-words">{elementPick.error}</span>
+            <button
+              type="button"
+              className="rounded-md border border-border px-2 py-0.5 text-foreground hover:bg-accent"
+              onClick={() => setElementPick(null)}
+            >
+              {t('capture.close')}
+            </button>
+          </div>
+        )}
+        {elementPick !== null &&
+          elementPick.phase === 'result' &&
+          elementPick.mode === 'grab' && (
+            <GrabResultPanel
+              payload={elementPick.payload}
+              t={t}
+              onDeliverText={deliverText}
+              onAttachScreenshot={() => attachGrabScreenshot(elementPick.pageId, elementPick.payload)}
+              onClose={() => setElementPick(null)}
+            />
+          )}
+        {elementPick !== null &&
+          elementPick.phase === 'result' &&
+          elementPick.mode === 'annotate' && (
+            <AnnotationComposer
+              payload={elementPick.payload}
+              t={t}
+              onAdd={(comment) => {
+                const added = addAnnotation(elementPick.pageId, elementPick.payload, comment)
+                if (!added) return false
+                setElementPick(null)
+                setAnnotationsOpen(true)
+                return true
+              }}
+              onCancel={cancelElementPick}
+            />
+          )}
+        {annotationsOpen && activeAnnotations.length > 0 && elementPick === null && (
+          <AnnotationsTray
+            annotations={activeAnnotations}
+            t={t}
+            onDeliverText={deliverText}
+            onRemove={(id) => {
+              setAnnotationsByPage((current) => ({
+                ...current,
+                [activeId]: (current[activeId] ?? []).filter((annotation) => annotation.id !== id),
+              }))
+            }}
+            onClear={() => {
+              setAnnotationsByPage((current) => ({ ...current, [activeId]: [] }))
+              setAnnotationsOpen(false)
+            }}
+            onClose={() => setAnnotationsOpen(false)}
+          />
+        )}
+        {drawState !== null && drawState.pageId === activeId && (
+          <DrawOverlay
+            screenshot={drawState.screenshot}
+            pageUrl={activePage?.url ?? ''}
+            t={t}
+            onDeliverText={deliverText}
+            onAttachImage={onAttachImage}
+            onClose={() => setDrawState(null)}
           />
         )}
       </div>

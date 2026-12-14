@@ -1,4 +1,13 @@
-import { Check, MoreHorizontal, Plus, Search } from 'lucide-react'
+import {
+  Check,
+  Crosshair,
+  MessageSquare,
+  MessageSquarePlus,
+  MoreHorizontal,
+  PenLine,
+  Plus,
+  Search,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   BROWSER_VIEWPORT_PRESETS,
@@ -17,6 +26,11 @@ export interface BrowserToolsMenuProps {
   selectedProfileId: string
   onSelectProfile: (profileId: string) => void
   onCreateProfile: () => void
+  annotationCount: number
+  onStartGrab: () => void
+  onStartAnnotate: () => void
+  onStartDraw: () => void
+  onOpenAnnotations: () => void
 }
 
 function shortPresetLabel(preset: BrowserViewportPreset): string {
@@ -27,6 +41,7 @@ function shortPresetLabel(preset: BrowserViewportPreset): string {
 export function BrowserToolsMenu(props: BrowserToolsMenuProps): React.JSX.Element {
   const { t, viewportPresetId, onFind, onViewportChange } = props
   const { profiles, selectedProfileId, onSelectProfile, onCreateProfile } = props
+  const { annotationCount, onStartGrab, onStartAnnotate, onStartDraw, onOpenAnnotations } = props
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
 
@@ -69,6 +84,43 @@ export function BrowserToolsMenu(props: BrowserToolsMenuProps): React.JSX.Elemen
           aria-label={t('tools.label')}
           className="absolute right-0 top-full z-50 mt-1 max-h-[70vh] w-64 overflow-y-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
         >
+          <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground">
+            {t('capture.section')}
+          </div>
+          {[
+            ['grab', t('capture.grabAction'), <Crosshair className="size-3.5 shrink-0" aria-hidden="true" />, onStartGrab],
+            ['annotate', t('capture.annotateAction'), <MessageSquarePlus className="size-3.5 shrink-0" aria-hidden="true" />, onStartAnnotate],
+            ['draw', t('capture.drawAction'), <PenLine className="size-3.5 shrink-0" aria-hidden="true" />, onStartDraw],
+          ].map(([id, label, icon, run]) => (
+            <button
+              key={id as string}
+              type="button"
+              role="menuitem"
+              className={itemClass}
+              onClick={() => {
+                close()
+                ;(run as () => void)()
+              }}
+            >
+              {icon as React.ReactNode}
+              <span className="flex-1">{label as string}</span>
+            </button>
+          ))}
+          {annotationCount > 0 && (
+            <button
+              type="button"
+              role="menuitem"
+              className={itemClass}
+              onClick={() => {
+                close()
+                onOpenAnnotations()
+              }}
+            >
+              <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="flex-1">{t('capture.viewAnnotations', { count: annotationCount })}</span>
+            </button>
+          )}
+          <div className="my-1 h-px bg-border" role="separator" />
           <button
             type="button"
             role="menuitem"
