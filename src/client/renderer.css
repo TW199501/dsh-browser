@@ -1,0 +1,69 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "./";
+@source "../renderer/components/browser-pane/assemble-chrome/BrowserPageStrip.tsx";
+@source "../renderer/components/browser-pane/assemble-chrome/browser-navigation-control-row.tsx";
+@source "../renderer/ui/button.tsx";
+
+/*
+ * The host already owns Tailwind-like CSS, so do not import Tailwind's global
+ * preflight. Map the few shadcn semantic colors the copied Orca chrome uses
+ * onto DSH's theme tokens instead.
+ */
+@theme inline {
+  --color-background: var(--dsw-alias-bg-base);
+  --color-foreground: var(--dsw-alias-label-primary);
+  --color-card: var(--dsw-alias-bg-layer-1);
+  --color-card-foreground: var(--dsw-alias-label-primary);
+  --color-popover: var(--dsw-alias-bg-overlay);
+  --color-popover-foreground: var(--dsw-alias-label-primary);
+  --color-primary: var(--dsw-alias-brand-primary);
+  --color-primary-foreground: #ffffff;
+  --color-secondary: var(--dsw-alias-bg-layer-2);
+  --color-secondary-foreground: var(--dsw-alias-label-primary);
+  --color-muted: var(--dsw-alias-bg-layer-1);
+  --color-muted-foreground: var(--dsw-alias-label-secondary);
+  --color-accent: var(--dsw-alias-bg-layer-2);
+  --color-accent-foreground: var(--dsw-alias-label-primary);
+  --color-destructive: var(--dsw-alias-state-error-primary);
+  --color-border: var(--dsw-alias-border-l1);
+  --color-input: var(--dsw-alias-border-l2);
+  --color-ring: var(--dsw-alias-brand-primary);
+}
+
+@layer base {
+  :where(.twdb-root) {
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  :where(.twdb-root *, .twdb-root *::before, .twdb-root *::after) {
+    box-sizing: border-box;
+    border: 0 solid var(--color-border);
+  }
+  :where(.twdb-root) :where(button, input, select, textarea) {
+    margin: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+  }
+  :where(.twdb-root) :where(button) {
+    background-color: transparent;
+    cursor: pointer;
+  }
+  :where(.twdb-root) :where(button:disabled) {
+    cursor: default;
+  }
+  :where(.twdb-root) :where(input) {
+    background-color: transparent;
+    outline: none;
+  }
+  :where(.twdb-root) :where(svg) {
+    display: block;
+  }
+  :where(.twdb-root) :where(a) {
+    color: inherit;
+    text-decoration: inherit;
+  }
+}
