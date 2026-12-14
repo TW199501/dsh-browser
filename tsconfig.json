@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true
+  },
+  "include": [
+    "src/client",
+    "src/renderer/i18n.ts",
+    "src/renderer/host-context.ts",
+    "src/renderer/lib/utils.ts",
+    "src/renderer/ui/button.tsx",
+    "src/renderer/components/browser-pane/assemble-chrome/BrowserPageStrip.tsx",
+    "src/renderer/components/browser-pane/assemble-chrome/browser-navigation-control-row.tsx",
+    "src/renderer/components/browser-pane/assemble-chrome/browser-chrome-address-slot.ts",
+    "src/renderer/components/browser-pane/describe-page/browser-favicon-url.ts"
+  ]
+}
