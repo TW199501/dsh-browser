@@ -1,7 +1,7 @@
 import { en, makeLegacyHost, zh } from './locale'
 import { OrcaBrowser } from './orca-browser'
 import { LOCALE_NAMESPACE, TAB_ID, TAB_KIND } from './bridge'
-import type { DshInputActions } from './types'
+import type { DshInputActions, SaveImageMode, SaveImageResult } from './types'
 
 declare const __TWDB_CSS__: string
 
@@ -28,6 +28,19 @@ interface ConversationAttachmentController {
     uploadImages: boolean,
   ) => readonly { id: unknown }[]
   releaseDraftAttachments: (drafts: readonly unknown[]) => void
+}
+
+interface FileActionsService {
+  readonly canSaveAs?: boolean
+  save: (
+    source: {
+      url: string
+      name?: string
+      mediaType?: string
+      read?: (signal: AbortSignal) => Promise<Blob>
+    },
+    mode: SaveImageMode,
+  ) => Promise<{ status: 'cancelled' | 'requested' | 'saved'; path?: string }>
 }
 
 export const inject = ['slots', 'locale', 'sidebarRightTabs']
@@ -95,12 +108,45 @@ export function apply(ctx: ClientContext): void {
         return false
       }
     }
+    const onSaveImage = async (
+      blob: Blob,
+      name: string,
+      mode: SaveImageMode,
+    ): Promise<SaveImageResult> => {
+      const fileActions = ctx.get?.('fileActions') as FileActionsService | undefined
+      if (fileActions === undefined || typeof fileActions.save !== 'function') {
+        return { ok: false, status: 'failed', error: 'fileActions service unavailable' }
+      }
+      const url = URL.createObjectURL(blob)
+      try {
+        const result = await fileActions.save(
+          { url, name, mediaType: 'image/png', read: async () => blob },
+          mode,
+        )
+        if (result.status === 'cancelled') return { ok: false, status: 'cancelled' }
+        return {
+          ok: true,
+          status: result.status,
+          ...(result.path === undefined ? {} : { path: result.path }),
+        }
+      } catch (error) {
+        console.warn('tw-dsh-browser: could not save the screenshot', error)
+        return {
+          ok: false,
+          status: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        }
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
     return (
       <OrcaBrowser
         t={t}
         host={host}
         inputActions={inputActions}
         onAttachImage={onAttachImage}
+        onSaveImage={onSaveImage}
       />
     )
   }

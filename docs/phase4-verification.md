@@ -2,6 +2,10 @@
 
 Date: 2026-12-14 (Asia/Taipei)
 
+> Phase 5 follow-up: the colour-swatch and Delete-key checks below were
+> completed, and Draw now has font controls, crop, Download PNG and Save as.
+> See [`phase5-verification.md`](phase5-verification.md).
+
 Environment: packaged DeepSeek Harness Desktop 0.3.0-rc.2 on macOS, `desktop`
 profile. Bundle: `@tw199501/dsh-browser` from the linked checkout
 `dsh-browser-webview`. Branch: `feat/phase4-annotation-draw-parity`.

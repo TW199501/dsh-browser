@@ -82,6 +82,16 @@ export interface DshInputActions {
 /** Result of trying to place generated text where the agent can receive it. */
 export type DeliverResult = 'inserted' | 'copied' | 'failed'
 
+export type SaveImageMode = 'download' | 'saveAs'
+
+/** Result of handing a composed PNG to the DSH file-action service. */
+export interface SaveImageResult {
+  ok: boolean
+  status: 'cancelled' | 'requested' | 'saved' | 'failed'
+  path?: string
+  error?: string
+}
+
 /** Per-page operations the multi-tab toolbar uses. */
 export interface LeasedWebviewController {
   navigate: (url: string) => void

@@ -1,6 +1,6 @@
 {
   "name": "@tw199501/dsh-browser",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Orca-style browser tab for the DeepSeek Harness right sidebar",

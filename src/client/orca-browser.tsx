@@ -54,6 +54,8 @@ import type {
   DeliverResult,
   DshInputActions,
   LeasedWebviewController,
+  SaveImageMode,
+  SaveImageResult,
   Translator,
 } from './types'
 import { useLeasedWebview } from './use-leased-webview'
@@ -63,6 +65,7 @@ export interface OrcaBrowserProps {
   host: BrowserRendererHost
   inputActions?: DshInputActions
   onAttachImage?: (blob: Blob, name: string) => Promise<boolean>
+  onSaveImage?: (blob: Blob, name: string, mode: SaveImageMode) => Promise<SaveImageResult>
 }
 
 interface WorkspaceState {
@@ -260,7 +263,7 @@ function BrowserPageGuest(props: {
 let mountedBrowserBodies = 0
 
 export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
-  const { t, host, inputActions, onAttachImage } = props
+  const { t, host, inputActions, onAttachImage, onSaveImage } = props
   setBrowserRendererHost(host)
 
   const [bridge] = useState(getDesktopBrowserBridge)
@@ -854,6 +857,7 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             t={t}
             onDeliverText={deliverText}
             onAttachImage={onAttachImage}
+            onSaveImage={onSaveImage}
             onClose={() => setDrawState(null)}
           />
         )}
