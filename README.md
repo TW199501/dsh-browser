@@ -4,7 +4,7 @@ DSH (DeepSeek Harness) plugin for an Orca-style browser in the right Sidebar.
 This repository is a fresh implementation target for the browser; it does not
 modify the original `elf-express/dsh-browser` Electron plugin.
 
-## Status: Phase 4 (annotation and Draw parity)
+## Status: Phase 5 (Draw polish)
 
 Phase 0 proved that a third-party DSH Client plugin can use DSH Desktop's
 browser lease bridge and render its own Electron `<webview>` in a right-Sidebar
@@ -14,7 +14,8 @@ context menu and session profiles. Phase 3 added the client-side Grab, Annotate
 and Draw workflows using the original guest selection scripts, webview
 `capturePage`, and a host-side annotation/draw UI. Phase 4 adds annotation
 editing and URL-keyed persistence, Draw redo/text/select-and-resize tools, and
-fixes the image clipboard path. The package name stays
+fixes the image clipboard path. Phase 5 adds Draw font controls, crop, PNG
+download/save-as, and closes the Delete-key/swatch verification gaps. The package name stays
 `@tw199501/dsh-browser` (the DSH entry id); only the repository and checkout
 directory are named `dsh-browser-webview`.
 
@@ -74,7 +75,11 @@ Implemented in this snapshot:
   undo/redo and clear cover drawing, moves, resizes and deletes. A Select tool
   moves shapes by dragging and shows four corner handles for resizing; Delete
   removes the selected shape. **Add to chat draft** inserts a caption and
-  attaches the composed PNG as `browser-markup.png`.
+  attaches the composed PNG as `browser-markup.png`. Text labels have font
+  family, size (16/22/28/36/48px) and bold controls. The **Crop** tool takes a
+  drag-selected region with Apply/Cancel (applied crops are baked into a new
+  image and reset the shape history). **Download PNG** and **Save as…** use
+  DSH's `fileActions.save` service; the native save sheet was verified.
 - **Result delivery**: text insertion uses the session-scope `inputActions`
   received by the sidebar slot (`insertText`) and does not submit the message;
   the user reviews the draft and sends it. PNG attachments are feature-detected
@@ -96,18 +101,20 @@ Not implemented yet:
 - Browser identity/user-agent switching, downloads/permission UI, search-engine
   picker, the original Radix/cmdk suggestion popover and settings panels.
 - Host-side DSH agent tools and the CDP-backed automation layer.
-- The full original annotation/markup chrome beyond these fields (for example
-  Draw font controls, crop and a file-save dialog), and the original
-  annotation card layout.
+- The original Radix/cmdk suggestion popover, settings panels and original
+  annotation card layout, plus optional Draw polish (editing existing text
+  content, text size handles, a layer panel).
 
 ## Verified
 
-On 2026-12-14 the Phase 4 bundle was reloaded into DSH Desktop 0.3.0-rc.2 on
-macOS and exercised through the real app window: Annotate comment/intent/priority
-editing and URL-keyed persistence after closing/reopening the Orca tab; Draw
-text, redo, select/move, corner-handle resize, rectangle/arrow and
-clear-then-undo; and PNG image copy verified on the macOS clipboard. Phase 3
-Grab/Annotate/Draw flows were retained. Details are in
+On 2026-12-15 the Phase 5 bundle was exercised in DSH Desktop 0.3.0-rc.2 on
+macOS: all four colour swatches, Delete-key shape removal after selecting a
+shape, Serif/36px/Bold text, Crop with Apply and Cancel, PNG download and the
+native Save-As sheet. The saved PNGs (164×205) were verified on disk and removed
+afterwards. Phase 4 flows were retained. A persisted annotation was also found
+in DSH's on-disk Local Storage LevelDB; a full process restart was not
+performed. Details are in
+[`docs/phase5-verification.md`](docs/phase5-verification.md) and
 [`docs/phase4-verification.md`](docs/phase4-verification.md) and
 [`docs/phase3-verification.md`](docs/phase3-verification.md) and
 [`docs/phase2-verification.md`](docs/phase2-verification.md);
