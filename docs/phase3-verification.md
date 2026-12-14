@@ -2,6 +2,12 @@
 
 Date: 2026-12-14 (Asia/Taipei)
 
+> Phase 4 follow-up: the intent/priority and persistence limits below were
+> added in Phase 4, and the image-clipboard failure was tracked to an unbound
+> `navigator.clipboard.write` call and fixed. See
+> [`phase4-verification.md`](phase4-verification.md). The notes below describe
+> what Phase 3 itself verified.
+
 Environment: packaged DeepSeek Harness Desktop 0.3.0-rc.2 on macOS, `desktop`
 profile. Bundle: `@tw199501/dsh-browser` from the linked checkout
 `dsh-browser-webview`. Branch: `feat/phase3-annotations-grab-draw`.
@@ -91,13 +97,14 @@ window on `https://example.com/`.
   above used a real system-pointer move for the hover.
 - The captured screenshots included the user's conversation and were not
   committed.
-- DSH's `navigator.clipboard.write` image path was not available in this window
-  (the Draw “Copy image” route reported a failure). The verified screenshot path
-  is the attachment draft: the conversation controller created an inline image
-  draft with `createDrafts(…, uploadImages = false)` and the slot's
+- The Draw “Copy image” route reported a failure in this window. Phase 4 found
+  that the helper had detached `navigator.clipboard.write` from its Clipboard
+  receiver, causing `Illegal invocation`; calling it with the receiver fixed
+  the issue. The verified screenshot delivery path in Phase 3 was the
+  attachment draft: the conversation controller created an inline image draft
+  with `createDrafts(…, uploadImages = false)` and the slot's
   `inputActions.addAttachments` added its id. This is feature-detected; when it
-  is unavailable the text falls back to the clipboard and the UI reports the
-  failed screenshot attach.
+  is unavailable the text falls back to the clipboard.
 
 ## Limits / not exercised in this run
 
@@ -107,9 +114,8 @@ window on `https://example.com/`.
 - Draw implements pen, arrow, rectangle, four colours, undo and clear. Only pen
   and undo were exercised in this run; arrow, rectangle, clear and colour
   selection were not individually clicked.
-- The “Copy image” button uses the browser image-clipboard API and is
-  best-effort. It failed in the tested DSH window; use **Add to chat draft** to
-  attach the PNG.
+- The “Copy image” button's failure is superseded by the Phase 4 clipboard
+  fix (see [`phase4-verification.md`](phase4-verification.md)).
 - Text insertion and attachment creation rely on DSH Client APIs observed in
   0.3.0-rc.2 (slot `inputActions` and the conversation draft controller); they
   are guarded/feature-detected and should be re-checked on DSH upgrades.

@@ -2,22 +2,33 @@ import {
   ArrowUpRight,
   Copy,
   MessageSquarePlus,
+  MousePointer2,
   PenLine,
+  Redo2,
   Square,
   Trash2,
+  Type,
   Undo2,
   X,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { copyPngBlobToClipboard } from './clipboard'
+import { copyPngBlobToClipboard, copyPngToClipboardDetailed } from './clipboard'
 import { formatMarkupAsText } from './grab'
 import type { CapturedScreenshot, DeliverResult, Translator } from './types'
 
-type DrawTool = 'pen' | 'arrow' | 'rect'
+type DrawTool = 'pen' | 'arrow' | 'rect' | 'text'
+type ActiveTool = DrawTool | 'select'
 
 interface Point {
   x: number
   y: number
+}
+
+interface Bounds {
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 interface Stroke {
@@ -25,6 +36,25 @@ interface Stroke {
   color: string
   width: number
   points: Point[]
+  text?: string
+}
+
+interface PendingText {
+  x: number
+  y: number
+  color: string
+  value: string
+}
+
+interface TransformState {
+  mode: 'move' | 'resize'
+  index: number
+  start: Point
+  original: Stroke
+  originalBounds: Bounds
+  anchor: Point | null
+  before: Stroke[]
+  changed: boolean
 }
 
 interface DrawOverlayProps {
@@ -39,24 +69,121 @@ interface DrawOverlayProps {
 const TOOL_COLORS = ['#ef4444', '#f59e0b', '#3b82f6', '#22c55e'] as const
 const TOOL_BUTTON =
   'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40'
+const TEXT_FONT_FAMILY = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
+
+function cloneStroke(stroke: Stroke): Stroke {
+  return { ...stroke, points: stroke.points.map((point) => ({ x: point.x, y: point.y })) }
+}
+
+function cloneStrokes(strokes: readonly Stroke[]): Stroke[] {
+  return strokes.map(cloneStroke)
+}
+
+function cornersOf(bounds: Bounds): Point[] {
+  return [
+    { x: bounds.x, y: bounds.y },
+    { x: bounds.x + bounds.width, y: bounds.y },
+    { x: bounds.x, y: bounds.y + bounds.height },
+    { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+  ]
+}
+
+function pointInBounds(point: Point, bounds: Bounds, padding: number): boolean {
+  return (
+    point.x >= bounds.x - padding &&
+    point.x <= bounds.x + bounds.width + padding &&
+    point.y >= bounds.y - padding &&
+    point.y <= bounds.y + bounds.height + padding
+  )
+}
+
+function strokeBounds(ctx: CanvasRenderingContext2D, stroke: Stroke): Bounds {
+  if (stroke.tool === 'text') {
+    ctx.save()
+    ctx.font = `${stroke.width}px ${TEXT_FONT_FAMILY}`
+    const width = ctx.measureText(stroke.text ?? '').width
+    ctx.restore()
+    return {
+      x: stroke.points[0].x,
+      y: stroke.points[0].y,
+      width: Math.max(1, width),
+      height: Math.max(1, stroke.width * 1.2),
+    }
+  }
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const point of stroke.points) {
+    minX = Math.min(minX, point.x)
+    minY = Math.min(minY, point.y)
+    maxX = Math.max(maxX, point.x)
+    maxY = Math.max(maxY, point.y)
+  }
+  if (!Number.isFinite(minX)) return { x: 0, y: 0, width: 1, height: 1 }
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+  }
+}
+
+function moveStroke(stroke: Stroke, dx: number, dy: number): Stroke {
+  const next = cloneStroke(stroke)
+  next.points = next.points.map((point) => ({ x: point.x + dx, y: point.y + dy }))
+  return next
+}
+
+function resizeStroke(
+  stroke: Stroke,
+  originalBounds: Bounds,
+  nextBounds: Bounds,
+): Stroke {
+  const sx = nextBounds.width / Math.max(1, originalBounds.width)
+  const sy = nextBounds.height / Math.max(1, originalBounds.height)
+  const next = cloneStroke(stroke)
+  next.points = stroke.points.map((point) => ({
+    x: nextBounds.x + (point.x - originalBounds.x) * sx,
+    y: nextBounds.y + (point.y - originalBounds.y) * sy,
+  }))
+  if (stroke.tool === 'text') {
+    next.width = Math.max(10, stroke.width * Math.min(Math.abs(sx), Math.abs(sy)))
+  }
+  return next
+}
+
+function handleHitRadius(canvasWidth: number): number {
+  return Math.max(8, canvasWidth / 70)
+}
 
 /**
- * Screenshot markup: the screenshot is captured through the webview's
- * capturePage(); pen/arrow/rectangle strokes are drawn on a host canvas over
- * the screenshot and exported as a composite PNG.
+ * Screenshot markup: capturePage() supplies the screenshot; the host canvas
+ * composes pen/arrow/rectangle/text shapes over it. History stores immutable
+ * snapshots so undo/redo also covers moves, resizes and deletes.
  */
 export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   const { screenshot, pageUrl, t, onDeliverText, onAttachImage, onClose } = props
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const imageRef = useRef<HTMLImageElement | null>(null)
   const strokesRef = useRef<Stroke[]>([])
+  const undoRef = useRef<Stroke[][]>([])
+  const redoRef = useRef<Stroke[][]>([])
   const currentStrokeRef = useRef<Stroke | null>(null)
   const activePointerRef = useRef<number | null>(null)
-  const [tool, setTool] = useState<DrawTool>('pen')
+  const selectedIndexRef = useRef<number | null>(null)
+  const transformRef = useRef<TransformState | null>(null)
+  const [, setHistoryVersion] = useState(0)
+  const [tool, setTool] = useState<ActiveTool>('pen')
   const [color, setColor] = useState<string>(TOOL_COLORS[0])
   const [ready, setReady] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
   const [statusTone, setStatusTone] = useState<'info' | 'error'>('info')
+  const [pendingText, setPendingText] = useState<PendingText | null>(null)
+
+  const bumpHistory = (): void => {
+    setHistoryVersion((value) => value + 1)
+  }
 
   const redraw = (): void => {
     const canvas = canvasRef.current
@@ -70,6 +197,11 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       ? strokesRef.current
       : [...strokesRef.current, currentStrokeRef.current]
     for (const stroke of all) drawStroke(ctx, stroke)
+    const selectedIndex = selectedIndexRef.current
+    if (selectedIndex !== null) {
+      const selected = strokesRef.current[selectedIndex]
+      if (selected !== undefined) drawSelection(ctx, selected, canvas.width)
+    }
   }
 
   useEffect(() => {
@@ -83,7 +215,13 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       canvas.height = image.naturalHeight
       imageRef.current = image
       strokesRef.current = []
+      undoRef.current = []
+      redoRef.current = []
       currentStrokeRef.current = null
+      selectedIndexRef.current = null
+      transformRef.current = null
+      setPendingText(null)
+      bumpHistory()
       setReady(true)
       redraw()
     }
@@ -111,18 +249,104 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     }
   }
 
+  const startTransform = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+    mode: 'move' | 'resize',
+    index: number,
+    point: Point,
+    anchor: Point | null,
+    originalBounds: Bounds,
+  ): void => {
+    const original = strokesRef.current[index]
+    if (original === undefined) return
+    transformRef.current = {
+      mode,
+      index,
+      start: point,
+      original: cloneStroke(original),
+      originalBounds,
+      anchor,
+      before: cloneStrokes(strokesRef.current),
+      changed: false,
+    }
+    activePointerRef.current = event.pointerId
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    } catch {
+      // Pointer capture can be unavailable in synthetic events.
+    }
+    event.preventDefault()
+    redraw()
+  }
+
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
     if (event.button !== 0 || !ready) return
     const point = pointFromEvent(event)
     if (point === null) return
     const canvas = canvasRef.current
     if (canvas === null) return
+    const ctx = canvas.getContext('2d')
+    if (ctx === null) return
+
+    if (tool === 'select') {
+      const selectedIndex = selectedIndexRef.current
+      if (selectedIndex !== null && selectedIndex < strokesRef.current.length) {
+        const bounds = strokeBounds(ctx, strokesRef.current[selectedIndex])
+        const corners = cornersOf(bounds)
+        const radius = handleHitRadius(canvas.width)
+        const hitCorner = corners.findIndex(
+          (corner) =>
+            Math.abs(point.x - corner.x) <= radius && Math.abs(point.y - corner.y) <= radius,
+        )
+        if (hitCorner >= 0) {
+          startTransform(event, 'resize', selectedIndex, point, corners[3 - hitCorner], bounds)
+          return
+        }
+      }
+      const padding = Math.max(4, canvas.width / 140)
+      let hitIndex = -1
+      for (let index = strokesRef.current.length - 1; index >= 0; index -= 1) {
+        const shape = strokesRef.current[index]
+        if (pointInBounds(point, strokeBounds(ctx, shape), padding)) {
+          hitIndex = index
+          break
+        }
+      }
+      if (hitIndex < 0) {
+        selectedIndexRef.current = null
+        redraw()
+        return
+      }
+      selectedIndexRef.current = hitIndex
+      redraw()
+      startTransform(
+        event,
+        'move',
+        hitIndex,
+        point,
+        null,
+        strokeBounds(ctx, strokesRef.current[hitIndex]),
+      )
+      return
+    }
+
+    if (tool === 'text') {
+      if (pendingText !== null) return
+      selectedIndexRef.current = null
+      setPendingText({ x: point.x, y: point.y, color, value: '' })
+      setStatus(t('draw.textHint'))
+      setStatusTone('info')
+      redraw()
+      return
+    }
+
+    selectedIndexRef.current = null
     const rect = canvas.getBoundingClientRect()
     const width = Math.max(2, 4 * (canvas.width / Math.max(1, rect.width)))
     currentStrokeRef.current = {
       tool,
       color,
-      width,
+      width: tool === 'pen' ? width : Math.max(2, width * 0.75),
       points: tool === 'pen' ? [point] : [point, point],
     }
     activePointerRef.current = event.pointerId
@@ -136,26 +360,87 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   }
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
-    const stroke = currentStrokeRef.current
-    if (stroke === null || activePointerRef.current !== event.pointerId) return
+    if (activePointerRef.current !== event.pointerId) return
     const point = pointFromEvent(event)
     if (point === null) return
+    const transform = transformRef.current
+    if (transform !== null) {
+      if (transform.mode === 'move') {
+        strokesRef.current[transform.index] = moveStroke(
+          transform.original,
+          point.x - transform.start.x,
+          point.y - transform.start.y,
+        )
+      } else {
+        const anchor = transform.anchor ?? { x: transform.originalBounds.x, y: transform.originalBounds.y }
+        const nextBounds: Bounds = {
+          x: Math.min(anchor.x, point.x),
+          y: Math.min(anchor.y, point.y),
+          width: Math.max(4, Math.abs(point.x - anchor.x)),
+          height: Math.max(4, Math.abs(point.y - anchor.y)),
+        }
+        strokesRef.current[transform.index] = resizeStroke(
+          transform.original,
+          transform.originalBounds,
+          nextBounds,
+        )
+      }
+      transform.changed = true
+      redraw()
+      return
+    }
+    const stroke = currentStrokeRef.current
+    if (stroke === null) return
     if (stroke.tool === 'pen') stroke.points.push(point)
     else stroke.points[1] = point
     redraw()
   }
 
-  const finishStroke = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+  const deleteSelected = (): void => {
+    const index = selectedIndexRef.current
+    if (index === null || index >= strokesRef.current.length) return
+    undoRef.current.push(cloneStrokes(strokesRef.current))
+    redoRef.current = []
+    strokesRef.current.splice(index, 1)
+    selectedIndexRef.current = null
+    bumpHistory()
+    setStatus(null)
+    redraw()
+  }
+
+  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
+    if (activePointerRef.current !== event.pointerId) return
+    const transform = transformRef.current
+    if (transform !== null) {
+      transformRef.current = null
+      activePointerRef.current = null
+      if (transform.changed) {
+        undoRef.current.push(transform.before)
+        redoRef.current = []
+        bumpHistory()
+      }
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      } catch {
+        // Ignore a capture that was already released.
+      }
+      redraw()
+      return
+    }
     const stroke = currentStrokeRef.current
-    if (stroke === null || activePointerRef.current !== event.pointerId) return
+    if (stroke === null) return
     const point = pointFromEvent(event)
     if (point !== null) {
       if (stroke.tool === 'pen') stroke.points.push(point)
       else stroke.points[1] = point
     }
+    undoRef.current.push(cloneStrokes(strokesRef.current))
+    redoRef.current = []
     strokesRef.current.push(stroke)
     currentStrokeRef.current = null
+    selectedIndexRef.current = null
     activePointerRef.current = null
+    bumpHistory()
     try {
       event.currentTarget.releasePointerCapture(event.pointerId)
     } catch {
@@ -165,14 +450,72 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   }
 
   const undo = (): void => {
-    strokesRef.current = strokesRef.current.slice(0, -1)
+    const previous = undoRef.current.pop()
+    if (previous === undefined) return
+    redoRef.current.push(cloneStrokes(strokesRef.current))
+    strokesRef.current = cloneStrokes(previous)
+    selectedIndexRef.current = null
+    transformRef.current = null
+    setPendingText(null)
+    bumpHistory()
+    setStatus(null)
+    redraw()
+  }
+
+  const redo = (): void => {
+    const next = redoRef.current.pop()
+    if (next === undefined) return
+    undoRef.current.push(cloneStrokes(strokesRef.current))
+    strokesRef.current = cloneStrokes(next)
+    selectedIndexRef.current = null
+    transformRef.current = null
+    setPendingText(null)
+    bumpHistory()
     setStatus(null)
     redraw()
   }
 
   const clear = (): void => {
+    if (strokesRef.current.length === 0 && currentStrokeRef.current === null) {
+      setStatus(null)
+      return
+    }
+    undoRef.current.push(cloneStrokes(strokesRef.current))
+    redoRef.current = []
     strokesRef.current = []
     currentStrokeRef.current = null
+    selectedIndexRef.current = null
+    transformRef.current = null
+    setPendingText(null)
+    bumpHistory()
+    setStatus(null)
+    redraw()
+  }
+
+  const commitPendingText = (): void => {
+    const pending = pendingText
+    if (pending === null) return
+    const text = pending.value.trim()
+    if (text === '') {
+      setPendingText(null)
+      return
+    }
+    const canvas = canvasRef.current
+    if (canvas === null) return
+    const rect = canvas.getBoundingClientRect()
+    const fontSize = Math.max(12, Math.round(22 * (canvas.width / Math.max(1, rect.width))))
+    undoRef.current.push(cloneStrokes(strokesRef.current))
+    redoRef.current = []
+    strokesRef.current.push({
+      tool: 'text',
+      color: pending.color,
+      width: fontSize,
+      points: [{ x: pending.x, y: pending.y }],
+      text,
+    })
+    selectedIndexRef.current = null
+    setPendingText(null)
+    bumpHistory()
     setStatus(null)
     redraw()
   }
@@ -189,16 +532,16 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     })
   }
 
-  const copyImage = async (): Promise<boolean> => {
-    const blob = await canvasToPng()
-    if (blob === null) return false
-    return await copyPngBlobToClipboard(blob)
-  }
-
   const copyImageAction = async (): Promise<void> => {
-    const copied = await copyImage()
-    setStatusTone(copied ? 'info' : 'error')
-    setStatus(t(copied ? 'draw.copySuccess' : 'draw.copyFailed'))
+    const result = await copyPngToClipboardDetailed(canvasToPng())
+    if (result.ok && result.method === 'async-api') {
+      setStatusTone('info')
+      setStatus(t('draw.copySuccess'))
+      return
+    }
+    const detail = result.error === undefined ? '' : ` (${result.error})`
+    setStatusTone('error')
+    setStatus(`${t(result.ok ? 'draw.copyFallback' : 'draw.copyFailed')}${detail}`)
   }
 
   const addToChatAction = async (): Promise<void> => {
@@ -228,14 +571,32 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     }
   }
 
-  const toolButton = (value: DrawTool, label: string, icon: React.JSX.Element): React.JSX.Element => (
+  const chooseTool = (value: ActiveTool): void => {
+    setPendingText(null)
+    setTool(value)
+    if (value === 'text') {
+      setStatus(t('draw.textHint'))
+      setStatusTone('info')
+    } else if (value === 'select') {
+      setStatus(t('draw.selectHint'))
+      setStatusTone('info')
+    } else {
+      setStatus(null)
+    }
+  }
+
+  const toolButton = (
+    value: ActiveTool,
+    label: string,
+    icon: React.JSX.Element,
+  ): React.JSX.Element => (
     <button
       type="button"
       title={label}
       aria-label={label}
       aria-pressed={tool === value}
       className={`${TOOL_BUTTON} ${tool === value ? 'bg-accent text-accent-foreground' : ''}`}
-      onClick={() => setTool(value)}
+      onClick={() => chooseTool(value)}
     >
       {icon}
     </button>
@@ -246,9 +607,31 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       className="absolute inset-0 z-[60] flex flex-col bg-background text-foreground"
       data-twdb-draw=""
       onKeyDown={(event) => {
+        const target = event.target as HTMLElement | null
+        if (
+          target !== null &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+        ) {
+          return
+        }
         if (event.key === 'Escape') {
           event.preventDefault()
-          onClose()
+          event.stopPropagation()
+          if (pendingText !== null) setPendingText(null)
+          else if (selectedIndexRef.current !== null) {
+            selectedIndexRef.current = null
+            redraw()
+          } else onClose()
+          return
+        }
+        if (
+          (event.key === 'Delete' || event.key === 'Backspace') &&
+          selectedIndexRef.current !== null
+        ) {
+          event.preventDefault()
+          event.stopPropagation()
+          deleteSelected()
+          return
         }
         event.stopPropagation()
       }}
@@ -260,6 +643,8 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
         {toolButton('pen', t('draw.pen'), <PenLine className="size-4" aria-hidden="true" />)}
         {toolButton('arrow', t('draw.arrow'), <ArrowUpRight className="size-4" aria-hidden="true" />)}
         {toolButton('rect', t('draw.box'), <Square className="size-4" aria-hidden="true" />)}
+        {toolButton('text', t('draw.text'), <Type className="size-4" aria-hidden="true" />)}
+        {toolButton('select', t('draw.select'), <MousePointer2 className="size-4" aria-hidden="true" />)}
         <span className="mx-0.5 h-4 w-px shrink-0 bg-border" />
         {TOOL_COLORS.map((value, index) => (
           <button
@@ -280,10 +665,20 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
           title={t('draw.undo')}
           aria-label={t('draw.undo')}
           className={TOOL_BUTTON}
-          disabled={!ready}
+          disabled={!ready || undoRef.current.length === 0}
           onClick={undo}
         >
           <Undo2 className="size-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          title={t('draw.redo')}
+          aria-label={t('draw.redo')}
+          className={TOOL_BUTTON}
+          disabled={!ready || redoRef.current.length === 0}
+          onClick={redo}
+        >
+          <Redo2 className="size-4" aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -331,12 +726,14 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
           ref={canvasRef}
           data-twdb-draw-canvas=""
           aria-label={t('draw.canvas')}
-          className="block max-h-full max-w-full cursor-crosshair touch-none select-none rounded-md shadow-lg"
+          className={`block max-h-full max-w-full touch-none select-none rounded-md shadow-lg ${
+            tool === 'select' ? 'cursor-default' : tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
+          }`}
           style={{ maxWidth: '100%', maxHeight: '100%' }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
-          onPointerUp={finishStroke}
-          onPointerCancel={finishStroke}
+          onPointerUp={finishPointer}
+          onPointerCancel={finishPointer}
         />
         {!ready && (
           <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
@@ -344,6 +741,50 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
           </div>
         )}
       </div>
+      {pendingText !== null && (
+        <div
+          className="absolute inset-x-2 bottom-10 z-20 flex items-center gap-1 rounded-md border border-border bg-popover p-2 shadow-lg"
+          data-twdb-draw-text=""
+        >
+          <input
+            autoFocus
+            value={pendingText.value}
+            aria-label={t('draw.textPlaceholder')}
+            placeholder={t('draw.textPlaceholder')}
+            onChange={(event) => {
+              const value = event.currentTarget.value
+              setPendingText((current) => (current === null ? current : { ...current, value }))
+            }}
+            onKeyDown={(event) => {
+              event.stopPropagation()
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                commitPendingText()
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                setPendingText(null)
+              }
+            }}
+            className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          />
+          <button
+            type="button"
+            className="shrink-0 rounded-md bg-primary px-2 py-1 text-xs text-primary-foreground hover:opacity-90"
+            onClick={commitPendingText}
+          >
+            {t('draw.textAdd')}
+          </button>
+          <button
+            type="button"
+            title={t('draw.close')}
+            aria-label={t('draw.close')}
+            className={TOOL_BUTTON}
+            onClick={() => setPendingText(null)}
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {status !== null && (
         <div
           role="status"
@@ -366,7 +807,15 @@ function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
   ctx.lineWidth = stroke.width
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
-  if (stroke.tool === 'pen') {
+  if (stroke.tool === 'text') {
+    ctx.font = `${stroke.width}px ${TEXT_FONT_FAMILY}`
+    ctx.textBaseline = 'top'
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = Math.max(2, stroke.width * 0.12)
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)'
+    ctx.strokeText(stroke.text ?? '', stroke.points[0].x, stroke.points[0].y)
+    ctx.fillText(stroke.text ?? '', stroke.points[0].x, stroke.points[0].y)
+  } else if (stroke.tool === 'pen') {
     ctx.beginPath()
     ctx.moveTo(stroke.points[0].x, stroke.points[0].y)
     for (let index = 1; index < stroke.points.length; index += 1) {
@@ -403,6 +852,33 @@ function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke): void {
     )
     ctx.closePath()
     ctx.fill()
+  }
+  ctx.restore()
+}
+
+function drawSelection(
+  ctx: CanvasRenderingContext2D,
+  stroke: Stroke,
+  canvasWidth: number,
+): void {
+  const bounds = strokeBounds(ctx, stroke)
+  const pad = Math.max(3, canvasWidth / 120)
+  const handleSize = handleHitRadius(canvasWidth)
+  ctx.save()
+  ctx.strokeStyle = '#3b82f6'
+  ctx.lineWidth = Math.max(1.5, canvasWidth / 250)
+  ctx.setLineDash([Math.max(5, canvasWidth / 60), Math.max(4, canvasWidth / 80)])
+  ctx.strokeRect(
+    bounds.x - pad,
+    bounds.y - pad,
+    bounds.width + pad * 2,
+    bounds.height + pad * 2,
+  )
+  ctx.setLineDash([])
+  for (const corner of cornersOf(bounds)) {
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(corner.x - handleSize / 2, corner.y - handleSize / 2, handleSize, handleSize)
+    ctx.strokeRect(corner.x - handleSize / 2, corner.y - handleSize / 2, handleSize, handleSize)
   }
   ctx.restore()
 }

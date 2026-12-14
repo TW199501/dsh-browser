@@ -15,6 +15,11 @@ import type {
   BrowserViewportPresetId,
 } from '../shared/browser-workspace-types'
 import { normalizeBrowserHistoryUrl } from '../shared/workspace-session-browser-history'
+import {
+  annotationUrlKey,
+  loadAnnotationsByUrl,
+  saveAnnotationsByUrl,
+} from './annotation-store'
 import { AddressBar } from './address-bar'
 import { getDesktopBrowserBridge } from './bridge'
 import { BrowserContextMenu } from './browser-context-menu'
@@ -277,7 +282,9 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     request: BrowserContextMenuRequest
   } | null>(null)
   const [elementPick, setElementPick] = useState<ElementPickState | null>(null)
-  const [annotationsByPage, setAnnotationsByPage] = useState<Record<string, BrowserPageAnnotation[]>>({})
+  const [annotationsByUrl, setAnnotationsByUrl] = useState<Record<string, BrowserPageAnnotation[]>>(
+    loadAnnotationsByUrl,
+  )
   const [annotationsOpen, setAnnotationsOpen] = useState(false)
   const [drawState, setDrawState] = useState<{
     pageId: string
@@ -313,12 +320,6 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
 
   const patchPage = useCallback((id: string, patch: BrowserPagePatch): void => {
     dispatch({ type: 'patch', id, patch })
-    // Annotations point at the previous DOM; a real URL change makes them stale.
-    if (patch.url !== undefined) {
-      setAnnotationsByPage((current) =>
-        (current[id]?.length ?? 0) === 0 ? current : { ...current, [id]: [] },
-      )
-    }
   }, [])
 
   const activePage = state.pages.find((page) => page.id === state.activeId) ?? state.pages[0]
@@ -330,7 +331,12 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     contextMenu === null ? undefined : state.pages.find((page) => page.id === contextMenu.pageId)
   const contextController =
     contextMenu === null ? undefined : controllersRef.current.get(contextMenu.pageId)
-  const activeAnnotations = annotationsByPage[activeId] ?? []
+  const activeAnnotationKey = annotationUrlKey(activePage?.url ?? '')
+  const activeAnnotations = (annotationsByUrl[activeAnnotationKey] ?? []).map((annotation) => (
+    annotation.browserPageId === activeId
+      ? annotation
+      : { ...annotation, browserPageId: activeId }
+  ))
   elementPickRef.current = elementPick
   activeIdRef.current = activeId
 
@@ -373,6 +379,10 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
   useEffect(() => {
     saveSessionProfileState(profileState)
   }, [profileState])
+
+  useEffect(() => {
+    saveAnnotationsByUrl(annotationsByUrl)
+  }, [annotationsByUrl])
 
   useEffect(() => {
     for (const page of state.pages) {
@@ -600,7 +610,9 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     payload: BrowserGrabPayload,
     comment: string,
   ): boolean => {
-    const previous = annotationsByPage[pageId] ?? []
+    const key = annotationUrlKey(payload.page.sanitizedUrl)
+    if (key === '') return false
+    const previous = annotationsByUrl[key] ?? []
     if (previous.length >= GRAB_BUDGET.annotationsMaxPerPage) return false
     const annotation: BrowserPageAnnotation = {
       id: newPageId(),
@@ -611,9 +623,9 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
       createdAt: new Date().toISOString(),
       payload: { ...payload, screenshot: null },
     }
-    setAnnotationsByPage((current) => ({
+    setAnnotationsByUrl((current) => ({
       ...current,
-      [pageId]: [...(current[pageId] ?? []), annotation],
+      [key]: [...(current[key] ?? []), annotation],
     }))
     return true
   }
@@ -813,13 +825,23 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             t={t}
             onDeliverText={deliverText}
             onRemove={(id) => {
-              setAnnotationsByPage((current) => ({
+              setAnnotationsByUrl((current) => ({
                 ...current,
-                [activeId]: (current[activeId] ?? []).filter((annotation) => annotation.id !== id),
+                [activeAnnotationKey]: (current[activeAnnotationKey] ?? []).filter(
+                  (annotation) => annotation.id !== id,
+                ),
+              }))
+            }}
+            onUpdate={(id, patch) => {
+              setAnnotationsByUrl((current) => ({
+                ...current,
+                [activeAnnotationKey]: (current[activeAnnotationKey] ?? []).map((annotation) =>
+                  annotation.id === id ? { ...annotation, ...patch } : annotation,
+                ),
               }))
             }}
             onClear={() => {
-              setAnnotationsByPage((current) => ({ ...current, [activeId]: [] }))
+              setAnnotationsByUrl((current) => ({ ...current, [activeAnnotationKey]: [] }))
               setAnnotationsOpen(false)
             }}
             onClose={() => setAnnotationsOpen(false)}
