@@ -4,13 +4,15 @@ DSH (DeepSeek Harness) plugin for an Orca-style browser in the right Sidebar.
 This repository is a fresh implementation target for the browser; it does not
 modify the original `elf-express/dsh-browser` Electron plugin.
 
-## Status: Phase 2 (client-side batch)
+## Status: Phase 3 (Grab, annotation and Draw)
 
 Phase 0 proved that a third-party DSH Client plugin can use DSH Desktop's
 browser lease bridge and render its own Electron `<webview>` in a right-Sidebar
 tab. Phase 1 turned that spike into a multi-tab browser and brought in original
-Orca chrome. Phase 2 adds more of the original browser behaviour that can be
-implemented with the leased webview on the Client side. The package name stays
+Orca chrome. Phase 2 added omnibox suggestions, find, viewport presets, the
+context menu and session profiles. Phase 3 adds the client-side Grab, Annotate
+and Draw workflows using the original guest selection scripts, webview
+`capturePage`, and a host-side annotation/draw UI. The package name stays
 `@tw199501/dsh-browser` (the DSH entry id); only the repository and checkout
 directory are named `dsh-browser-webview`.
 
@@ -51,6 +53,32 @@ Implemented in this snapshot:
 - **Session profiles**: named profiles in the tools menu select a different
   DSH lease workspace key for new tabs, giving each profile a separate partition
   for the current DSH process. Profile names are stored in `localStorage`.
+- **Grab**: **Capture → Grab element** injects the original guest hover/click
+  overlay with `webview.executeJavaScript`, returns the selected element's
+  sanitized DOM context (validated with the original `clampGrabPayload`), and
+  shows it in a result panel. Text can be copied or inserted into the current
+  DSH chat draft; the selected element can be captured with `capturePage` and
+  attached to that draft as `browser-grab.png`.
+- **Annotate**: **Capture → Annotate element** uses the same element picker,
+  then opens a comment composer. Added annotations stay in an in-memory tray
+  for the page (up to the original 20), can be removed or cleared, and can be
+  copied or inserted into the chat draft as the original "Design Feedback"
+  Markdown (selector, DOM context, computed styles and feedback).
+- **Draw**: **Capture → Draw on screenshot** captures the visible guest with
+  `capturePage`, shows a host canvas over the screenshot, and supports pen,
+  arrow and rectangle strokes in four colours with undo and clear. **Add to
+  chat draft** inserts a caption and attaches the composed PNG as
+  `browser-markup.png`.
+- **Result delivery**: text insertion uses the session-scope `inputActions`
+  received by the sidebar slot (`insertText`) and does not submit the message;
+  the user reviews the draft and sends it. PNG attachments are feature-detected
+  through the conversation draft attachment APIs (`createDrafts` plus
+  `addAttachments`). When those are unavailable the text path falls back to
+  the clipboard. Image clipboard write failed in the tested DSH Desktop window,
+  so attaching to the draft is the verified screenshot path.
+- **Responsive height fix**: a responsive guest now fills the pane height; the
+  prior vertical centring combined with an auto-height child left the default
+  viewport at about 150 px tall. The preset-mode centring is unchanged.
 
 Not implemented yet:
 
@@ -59,17 +87,20 @@ Not implemented yet:
   local; see [`docs/phase2-feasibility.md`](docs/phase2-feasibility.md).
 - Browser identity/user-agent switching, downloads/permission UI, search-engine
   picker, the original Radix/cmdk suggestion popover and settings panels.
-- Annotation, Grab and Draw (a larger renderer + guest-script port).
 - Host-side DSH agent tools and the CDP-backed automation layer.
+- Annotation intent/priority editing, annotation persistence, richer markup
+  tools (text labels, redo, transform handles) and a full original chrome port.
 
 ## Verified
 
-On 2026-12-14 the Phase 2 bundle was reloaded into DSH Desktop 0.3.0-rc.2 on
-macOS and exercised through the real app window: omnibox suggestions, persisted
-history suggestions, find with match counts and Escape, a scaled mobile
-viewport, link/page context menus (including opening a link in a new internal
-tab) and a named session profile. Phase 1 navigation, multi-tab switching and
-close behaviour still worked. Details are in
+On 2026-12-14 the Phase 3 bundle was reloaded into DSH Desktop 0.3.0-rc.2 on
+macOS and exercised through the real app window: Grab selected the example.com
+paragraph, inserted its context into the chat draft and attached its cropped
+screenshot; Annotate added a comment and its Markdown; Draw captured the full
+responsive viewport, drew/undid a pen stroke and attached the composed PNG.
+Escape cancelled an armed Grab; page navigation and the tools menu continued to
+work. Details are in
+[`docs/phase3-verification.md`](docs/phase3-verification.md) and
 [`docs/phase2-verification.md`](docs/phase2-verification.md);
 the earlier milestones are in
 [`docs/phase1-verification.md`](docs/phase1-verification.md) and
@@ -124,12 +155,14 @@ it, and future DSH releases still need re-verification.
 
 ## Next steps
 
-1. Port annotation/Grab/Draw using `executeJavaScript` + `capturePage`.
+1. Request DSH Desktop upstream APIs for persistent named profiles and cookie
+   import, and for debugger/automation capabilities (the CDP layer, lease-scoped
+   cookie/profile storage). These remain blocked by the bridge; see
+   [`docs/phase2-feasibility.md`](docs/phase2-feasibility.md).
 2. Add Host-side DSH tools and a Host/Client command channel for agent control,
    with the CDP limitation documented in the feasibility note.
-3. Decide which Desktop-only capabilities need an upstream DSH extension API:
-   persistent named profiles, cookie import, debugger-based viewport/DevTools,
-   and CDP-backed automation.
+3. Continue annotation/markup parity: intent/priority editing, saved
+   annotations, text/shape labels and remaining original renderer UI.
 
 ## License and attribution
 

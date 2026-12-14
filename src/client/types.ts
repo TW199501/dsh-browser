@@ -57,6 +57,31 @@ export interface BrowserContextMenuRequest extends WebviewContextMenuData {
   clientY: number
 }
 
+/** Bounding rectangle in CSS pixels relative to the guest viewport. */
+export interface CaptureRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** A PNG data URL plus its intrinsic bitmap dimensions. */
+export interface CapturedScreenshot {
+  dataUrl: string
+  width: number
+  height: number
+}
+
+/** The DSH composer surface a session-scope slot receives. */
+export interface DshInputActions {
+  captureInsertion: () => unknown
+  insertText: (text: string, span: unknown) => boolean
+  addAttachments?: (ids: readonly unknown[]) => boolean
+}
+
+/** Result of trying to place generated text where the agent can receive it. */
+export type DeliverResult = 'inserted' | 'copied' | 'failed'
+
 /** Per-page operations the multi-tab toolbar uses. */
 export interface LeasedWebviewController {
   navigate: (url: string) => void
@@ -71,4 +96,6 @@ export interface LeasedWebviewController {
   stopFindInPage: (action?: 'clearSelection' | 'keepSelection' | 'activateSelection') => void
   onFoundInPage: (listener: (result: FoundInPageResult) => void) => () => void
   editCommand: (command: 'copy' | 'cut' | 'paste' | 'selectAll') => void
+  executeJavaScript: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>
+  captureScreenshot: (rect?: CaptureRect) => Promise<CapturedScreenshot | null>
 }

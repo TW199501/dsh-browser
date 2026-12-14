@@ -3,6 +3,8 @@ import type { DesktopBrowserBridge } from './bridge'
 import type {
   BrowserContextMenuRequest,
   BrowserPagePatch,
+  CaptureRect,
+  CapturedScreenshot,
   FoundInPageResult,
   LeasedWebviewController,
   Translator,
@@ -28,6 +30,15 @@ interface LeasedWebviewElement extends HTMLElement {
   cut?: () => void
   paste?: () => void
   selectAll?: () => void
+  executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>
+  capturePage?: (rect?: CaptureRect) => Promise<NativeImageLike>
+}
+
+interface NativeImageLike {
+  isEmpty?: () => boolean
+  getSize: () => { width: number; height: number }
+  crop: (rect: { x: number; y: number; width: number; height: number }) => NativeImageLike
+  toDataURL: () => string
 }
 
 interface UseLeasedWebviewOptions {
@@ -219,6 +230,52 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
     }
   }
 
+  const executeJavaScript = async <T = unknown>(
+    code: string,
+    userGesture = false,
+  ): Promise<T> => {
+    const el = webviewRef.current
+    if (el === null || typeof el.executeJavaScript !== 'function') {
+      throw new Error('the webview is not ready')
+    }
+    return (await el.executeJavaScript(code, userGesture)) as T
+  }
+
+  const captureScreenshot = async (rect?: CaptureRect): Promise<CapturedScreenshot | null> => {
+    const el = webviewRef.current
+    if (el === null || typeof el.capturePage !== 'function') return null
+    try {
+      let image: NativeImageLike = await el.capturePage()
+      if (image.isEmpty?.() === true) return null
+      if (rect !== undefined) {
+        let viewportCssWidth = 0
+        try {
+          viewportCssWidth = Number(await el.executeJavaScript?.('window.innerWidth')) || 0
+        } catch {
+          viewportCssWidth = 0
+        }
+        const bitmapWidth = image.getSize().width
+        if (viewportCssWidth <= 0 || bitmapWidth <= 0) return null
+        const scale = bitmapWidth / viewportCssWidth
+        const size = image.getSize()
+        const x = Math.min(Math.max(0, Math.round(rect.x * scale)), size.width)
+        const y = Math.min(Math.max(0, Math.round(rect.y * scale)), size.height)
+        const width = Math.min(size.width - x, Math.round(rect.width * scale))
+        const height = Math.min(size.height - y, Math.round(rect.height * scale))
+        if (width <= 0 || height <= 0) return null
+        image = image.crop({ x, y, width, height })
+      }
+      const size = image.getSize()
+      if (size.width <= 0 || size.height <= 0) return null
+      const dataUrl = image.toDataURL()
+      if (!dataUrl.startsWith('data:image/png;base64,')) return null
+      return { dataUrl, width: size.width, height: size.height }
+    } catch (error) {
+      console.warn('tw-dsh-browser: screenshot capture failed', error)
+      return null
+    }
+  }
+
   const commandsRef = useRef<LeasedWebviewController | null>(null)
   commandsRef.current = {
     navigate,
@@ -230,6 +287,8 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
     stopFindInPage,
     onFoundInPage,
     editCommand,
+    executeJavaScript,
+    captureScreenshot,
   }
   const controllerRef = useRef<LeasedWebviewController | null>(null)
   if (controllerRef.current === null) {
@@ -243,6 +302,10 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
       stopFindInPage: (action) => commandsRef.current?.stopFindInPage(action),
       onFoundInPage: (listener) => commandsRef.current?.onFoundInPage(listener) ?? (() => {}),
       editCommand: (command) => commandsRef.current?.editCommand(command),
+      executeJavaScript: <T = unknown>(code: string, userGesture?: boolean) =>
+        commandsRef.current?.executeJavaScript<T>(code, userGesture) as Promise<T>,
+      captureScreenshot: (rect) =>
+        commandsRef.current?.captureScreenshot(rect) as Promise<CapturedScreenshot | null>,
     }
   }
 

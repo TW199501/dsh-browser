@@ -52,15 +52,16 @@ Slot for UI, but no public third-party Host→Client RPC for arbitrary tools; th
 would need to be designed or supplied by DSH Desktop alongside a scoped
 automation capability.
 
-### Annotation / Grab / Draw
+### Annotation / Grab / Draw (delivered in Phase 3)
 
-This is not a fundamental bridge limitation: the source renderer already uses
-`capturePage` and `executeJavaScript` in places, and the guest overlay scripts
-can be injected from the Client half. However the original implementation is
-about 5.2k lines in the renderer's annotate directory plus several main-process
-guest scripts, and it is integrated with the original browserAPI, store, and
-agent-send path. It was not delivered in this batch and should be a separate
-port phase with its own verification.
+This was not a fundamental bridge limitation. Phase 3 ported the original Grab
+guest scripts and payload validation, injected the picker with
+`executeJavaScript`, captured screenshots with `capturePage`, and added a
+host-side annotation tray and draw canvas. Results are inserted into the DSH
+chat draft (text via `inputActions.insertText`; PNGs via the DSH conversation
+draft attachment controller when available) instead of the original host
+`onSendToAgent` callback. See
+[`phase3-verification.md`](phase3-verification.md).
 
 ## Partial limits of what was delivered
 
