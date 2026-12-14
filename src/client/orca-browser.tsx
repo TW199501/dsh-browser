@@ -1,13 +1,34 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { Compass } from 'lucide-react'
 import { BrowserPageStrip } from '../renderer/components/browser-pane/assemble-chrome/BrowserPageStrip'
 import { BrowserNavigationControlRow } from '../renderer/components/browser-pane/assemble-chrome/browser-navigation-control-row'
 import { clearBrowserRendererHost, setBrowserRendererHost } from '../renderer/i18n'
 import type { BrowserRendererHost } from '../renderer/host-context'
-import { AddressBar } from './address-bar'
-import { getDesktopBrowserBridge, WORKSPACE_KEY } from './bridge'
-import { hostnameForUrl, resolveAddressInput } from './normalize'
+import { getBrowserViewportPreset } from '../shared/browser-viewport-presets'
 import type {
+  BrowserHistoryEntry,
+  BrowserViewportPresetId,
+} from '../shared/browser-workspace-types'
+import { normalizeBrowserHistoryUrl } from '../shared/workspace-session-browser-history'
+import { AddressBar } from './address-bar'
+import { getDesktopBrowserBridge } from './bridge'
+import { BrowserContextMenu } from './browser-context-menu'
+import { BrowserToolsMenu } from './browser-tools-menu'
+import { FindBar } from './find-bar'
+import {
+  loadBrowserHistory,
+  recordBrowserHistoryEntry,
+  saveBrowserHistory,
+} from './history'
+import { hostnameForUrl, resolveAddressInput } from './normalize'
+import {
+  DEFAULT_PROFILE_ID,
+  loadSessionProfileState,
+  saveSessionProfileState,
+  workspaceKeyForProfile,
+} from './profiles'
+import type {
+  BrowserContextMenuRequest,
   BrowserPagePatch,
   BrowserPageState,
   LeasedWebviewController,
@@ -39,7 +60,34 @@ function newPageId(): string {
   }
 }
 
-function makePage(t: Translator, rawUrl = ''): BrowserPageState {
+async function copyTextToClipboard(text: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return
+  } catch {
+    // Fall through to the legacy path; some embedded origins lack the async API.
+  }
+  try {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.style.position = 'fixed'
+    area.style.left = '-9999px'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.focus()
+    area.select()
+    document.execCommand('copy')
+    area.remove()
+  } catch (error) {
+    console.warn('tw-dsh-browser: could not copy text', error)
+  }
+}
+
+function makePage(
+  t: Translator,
+  rawUrl = '',
+  sessionProfileId: string = DEFAULT_PROFILE_ID,
+): BrowserPageState {
   const url = rawUrl
   const started = url !== ''
   return {
@@ -53,7 +101,7 @@ function makePage(t: Translator, rawUrl = ''): BrowserPageState {
     canGoForward: false,
     loadError: null,
     createdAt: Date.now(),
-    sessionProfileId: null,
+    sessionProfileId,
     sessionPartition: null,
     viewportPresetId: null,
     started,
@@ -106,16 +154,52 @@ function BrowserPageGuest(props: {
   onPatch: (patch: BrowserPagePatch) => void
   registerController: (id: string, controller: LeasedWebviewController | null) => void
   onOpenRequested: (url: string) => void
+  onContextMenuRequest: (request: BrowserContextMenuRequest) => void
 }): React.JSX.Element {
-  const { page, active, bridge, t, onPatch, registerController, onOpenRequested } = props
+  const {
+    page,
+    active,
+    bridge,
+    t,
+    onPatch,
+    registerController,
+    onOpenRequested,
+    onContextMenuRequest,
+  } = props
+  const frameRef = useRef<HTMLDivElement | null>(null)
+  const [viewportScale, setViewportScale] = useState(1)
+  const preset = getBrowserViewportPreset(page.viewportPresetId)
   const { containerRef, controller } = useLeasedWebview({
     bridge,
-    workspaceKey: WORKSPACE_KEY,
+    workspaceKey: workspaceKeyForProfile(page.sessionProfileId),
     initialUrl: page.url,
     t,
     onPatch,
     onOpenRequested,
+    onContextMenu: onContextMenuRequest,
   })
+
+  useLayoutEffect(() => {
+    if (preset === null) {
+      setViewportScale(1)
+      return
+    }
+    const frame = frameRef.current
+    if (frame === null) return
+    const update = (): void => {
+      const rect = frame.getBoundingClientRect()
+      const availableWidth = Math.max(1, rect.width - 16)
+      const availableHeight = Math.max(1, rect.height - 16)
+      setViewportScale(
+        Math.min(1, availableWidth / preset.width, availableHeight / preset.height),
+      )
+    }
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(frame)
+    return () => observer.disconnect()
+  }, [preset])
 
   useEffect(() => {
     registerController(page.id, controller)
@@ -130,7 +214,30 @@ function BrowserPageGuest(props: {
       data-twdb-page-active={active ? 'true' : 'false'}
       aria-hidden={active ? undefined : true}
     >
-      <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1" />
+      <div
+        ref={frameRef}
+        className="flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden"
+      >
+        <div
+          ref={containerRef}
+          className={
+            preset === null
+              ? 'flex min-h-0 min-w-0 flex-1'
+              : 'flex shrink-0 overflow-hidden rounded-md border border-border'
+          }
+          style={
+            preset === null
+              ? undefined
+              : {
+                  width: preset.width,
+                  height: preset.height,
+                  transform: `scale(${viewportScale})`,
+                  transformOrigin: 'center center',
+                }
+          }
+          data-twdb-viewport={preset?.id ?? 'responsive'}
+        />
+      </div>
       {!page.started && (
         <div className="absolute inset-0 z-[1] flex flex-col items-center justify-center gap-2 bg-background p-6 text-center text-muted-foreground">
           <Compass className="size-10" strokeWidth={1.25} aria-hidden="true" />
@@ -149,17 +256,29 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
   setBrowserRendererHost(host)
 
   const [bridge] = useState(getDesktopBrowserBridge)
+  const [profileState, setProfileState] = useState(() =>
+    loadSessionProfileState(t('profile.default')),
+  )
   const [initialState] = useState<WorkspaceState>(() => {
-    const page = makePage(t)
+    const page = makePage(t, '', profileState.selectedId)
     return { pages: [page], activeId: page.id }
   })
+  const selectedProfileId = profileState.selectedId
   const [state, dispatch] = useReducer(workspaceReducer, initialState)
   const [draft, setDraft] = useState('')
   const [addressError, setAddressError] = useState<string | null>(null)
+  const [history, setHistory] = useState<BrowserHistoryEntry[]>(loadBrowserHistory)
+  const [findOpen, setFindOpen] = useState(false)
+  const [contextMenu, setContextMenu] = useState<{
+    pageId: string
+    request: BrowserContextMenuRequest
+  } | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const focusNextAddressRef = useRef(true)
   const previousActiveIdRef = useRef<string | null>(null)
   const controllersRef = useRef(new Map<string, LeasedWebviewController>())
+  const historyKeysRef = useRef(new Map<string, string>())
 
   useEffect(() => {
     mountedBrowserBodies += 1
@@ -186,6 +305,11 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
   const activeId = activePage?.id ?? ''
   const activeUrl = activePage?.url ?? ''
   const activeError = addressError ?? activePage?.error ?? null
+  const activeController = controllersRef.current.get(activeId)
+  const contextPage =
+    contextMenu === null ? undefined : state.pages.find((page) => page.id === contextMenu.pageId)
+  const contextController =
+    contextMenu === null ? undefined : controllersRef.current.get(contextMenu.pageId)
 
   useEffect(() => {
     const activeChanged = previousActiveIdRef.current !== activeId
@@ -203,31 +327,100 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     }
   }, [activeId, activeUrl])
 
+  useEffect(() => {
+    setFindOpen(false)
+    setContextMenu(null)
+  }, [activeId])
+
+  useEffect(() => {
+    saveBrowserHistory(history)
+  }, [history])
+
+  useEffect(() => {
+    saveSessionProfileState(profileState)
+  }, [profileState])
+
+  useEffect(() => {
+    for (const page of state.pages) {
+      if (page.loading || !/^https?:\/\//i.test(page.url)) continue
+      const normalized = normalizeBrowserHistoryUrl(page.url)
+      if (historyKeysRef.current.get(page.id) === normalized) continue
+      historyKeysRef.current.set(page.id, normalized)
+      setHistory((previous) =>
+        recordBrowserHistoryEntry(previous, {
+          url: page.url,
+          title: page.title,
+          faviconUrl: page.faviconUrl,
+        }),
+      )
+    }
+  }, [state.pages])
+
+  useEffect(() => {
+    if (bridge === undefined) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 'f') return
+      const root = rootRef.current
+      const active = document.activeElement
+      if (root === null || active === null || !root.contains(active)) return
+      event.preventDefault()
+      event.stopPropagation()
+      setFindOpen(true)
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [bridge])
+
   const openPage = (url = '', focusAddress = false): void => {
-    const page = makePage(t, url)
+    const page = makePage(t, url, selectedProfileId)
     if (focusAddress) focusNextAddressRef.current = true
     dispatch({ type: 'add', page })
   }
 
   const closePage = (id: string): void => {
     if (state.pages.length === 1) focusNextAddressRef.current = true
-    dispatch({ type: 'close', id, replacement: makePage(t) })
+    dispatch({ type: 'close', id, replacement: makePage(t, '', selectedProfileId) })
   }
 
-  const submitAddress = (): void => {
-    const result = resolveAddressInput(draft)
+  const selectProfile = (profileId: string): void => {
+    setProfileState((previous) =>
+      previous.profiles.some((profile) => profile.id === profileId)
+        ? { ...previous, selectedId: profileId }
+        : previous,
+    )
+  }
+
+  const createProfile = (): void => {
+    setProfileState((previous) => {
+      const number = previous.profiles.filter(
+        (profile) => profile.id !== DEFAULT_PROFILE_ID,
+      ).length + 1
+      const profile = { id: newPageId(), label: t('profile.newLabel', { number }) }
+      return { profiles: [...previous.profiles, profile], selectedId: profile.id }
+    })
+  }
+
+  const navigateActiveTo = (rawUrl: string): boolean => {
+    const result = resolveAddressInput(rawUrl)
     if (!result.ok) {
       setAddressError(t(result.errorKey))
-      return
+      return false
     }
     const controller = controllersRef.current.get(activeId)
     if (controller === undefined) {
       setAddressError(t('error.command', { message: 'the page is not ready yet' }))
-      return
+      return false
     }
     setAddressError(null)
+    setContextMenu(null)
     setDraft(result.url)
     controller.navigate(result.url)
+    return true
+  }
+
+  const submitAddress = (): void => {
+    navigateActiveTo(draft)
   }
 
   if (bridge === undefined) {
@@ -243,7 +436,10 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
   }
 
   return (
-    <div className="twdb-root flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+    <div
+      ref={rootRef}
+      className="twdb-root flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-foreground"
+    >
       <BrowserPageStrip
         pages={state.pages}
         activePageId={activeId}
@@ -267,8 +463,7 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             else controller.reload()
           },
           navigate: (rawUrl) => {
-            const result = resolveAddressInput(rawUrl)
-            if (result.ok) controllersRef.current.get(activeId)?.navigate(result.url)
+            navigateActiveTo(rawUrl)
           },
         }}
         addressSlot={
@@ -277,17 +472,34 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             placeholder={t('address.placeholder')}
             ariaLabel={t('address.label')}
             inputRef={inputRef}
+            history={history}
             onChange={(value) => {
               setDraft(value)
               if (addressError !== null) setAddressError(null)
             }}
             onSubmit={submitAddress}
+            onNavigate={(url) => {
+              navigateActiveTo(url)
+            }}
             onBlur={() => {
               if (addressError === null) setDraft(activeUrl)
             }}
           />
         }
-      />
+      >
+        <BrowserToolsMenu
+          t={t}
+          viewportPresetId={activePage?.viewportPresetId ?? null}
+          onFind={() => setFindOpen(true)}
+          onViewportChange={(preset: BrowserViewportPresetId | null) => {
+            patchPage(activeId, { viewportPresetId: preset })
+          }}
+          profiles={profileState.profiles}
+          selectedProfileId={selectedProfileId}
+          onSelectProfile={selectProfile}
+          onCreateProfile={createProfile}
+        />
+      </BrowserNavigationControlRow>
       {activeError !== null && (
         <div
           role="alert"
@@ -307,9 +519,38 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             onPatch={(patch) => patchPage(page.id, patch)}
             registerController={registerController}
             onOpenRequested={(url) => openPage(url, false)}
+            onContextMenuRequest={(request) =>
+              setContextMenu({ pageId: page.id, request })
+            }
           />
         ))}
+        {findOpen && (
+          <FindBar
+            key={activeId}
+            controller={activeController}
+            t={t}
+            onClose={() => setFindOpen(false)}
+          />
+        )}
       </div>
+      {contextMenu !== null && (
+        <BrowserContextMenu
+          request={contextMenu.request}
+          t={t}
+          canGoBack={contextPage?.canGoBack ?? false}
+          canGoForward={contextPage?.canGoForward ?? false}
+          onClose={() => setContextMenu(null)}
+          onBack={() => contextController?.goBack()}
+          onForward={() => contextController?.goForward()}
+          onReload={() => contextController?.reload()}
+          onOpenInNewTab={(url) => openPage(url, false)}
+          onCopyText={(text) => void copyTextToClipboard(text)}
+          onCopySelection={() => contextController?.editCommand('copy')}
+          onCut={() => contextController?.editCommand('cut')}
+          onPaste={() => contextController?.editCommand('paste')}
+          onSelectAll={() => contextController?.editCommand('selectAll')}
+        />
+      )}
     </div>
   )
 }
