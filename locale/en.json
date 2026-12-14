@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Orca browser",
+    "description": "Adds a browser tab to the right Sidebar that uses DSH Desktop's leased webview bridge. Phase 0 supports basic navigation (back, forward, reload, address bar). Open the right Sidebar guide and choose Orca browser. DSH Desktop only; persistent profiles, cookie import and agent tools are not part of this build."
+  }
+}
