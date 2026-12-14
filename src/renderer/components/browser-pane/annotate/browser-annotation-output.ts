@@ -197,6 +197,7 @@ export function formatBrowserAnnotationsAsMarkdown(annotations: BrowserPageAnnot
         lines.push(`**Viewport:** ${payload.page.viewportWidth}x${payload.page.viewportHeight}`)
       }
       lines.push(`**Intent:** ${annotation.intent}`)
+      lines.push(`**Priority:** ${annotation.priority}`)
       lines.push(`**Selector:** ${inlineCode(target.selector)}`)
       if (target.elementPath) {
         lines.push(`**Location:** ${inlineCode(target.elementPath)}`)

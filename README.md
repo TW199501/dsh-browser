@@ -4,15 +4,17 @@ DSH (DeepSeek Harness) plugin for an Orca-style browser in the right Sidebar.
 This repository is a fresh implementation target for the browser; it does not
 modify the original `elf-express/dsh-browser` Electron plugin.
 
-## Status: Phase 3 (Grab, annotation and Draw)
+## Status: Phase 4 (annotation and Draw parity)
 
 Phase 0 proved that a third-party DSH Client plugin can use DSH Desktop's
 browser lease bridge and render its own Electron `<webview>` in a right-Sidebar
 tab. Phase 1 turned that spike into a multi-tab browser and brought in original
 Orca chrome. Phase 2 added omnibox suggestions, find, viewport presets, the
-context menu and session profiles. Phase 3 adds the client-side Grab, Annotate
+context menu and session profiles. Phase 3 added the client-side Grab, Annotate
 and Draw workflows using the original guest selection scripts, webview
-`capturePage`, and a host-side annotation/draw UI. The package name stays
+`capturePage`, and a host-side annotation/draw UI. Phase 4 adds annotation
+editing and URL-keyed persistence, Draw redo/text/select-and-resize tools, and
+fixes the image clipboard path. The package name stays
 `@tw199501/dsh-browser` (the DSH entry id); only the repository and checkout
 directory are named `dsh-browser-webview`.
 
@@ -60,22 +62,28 @@ Implemented in this snapshot:
   DSH chat draft; the selected element can be captured with `capturePage` and
   attached to that draft as `browser-grab.png`.
 - **Annotate**: **Capture → Annotate element** uses the same element picker,
-  then opens a comment composer. Added annotations stay in an in-memory tray
-  for the page (up to the original 20), can be removed or cleared, and can be
-  copied or inserted into the chat draft as the original "Design Feedback"
-  Markdown (selector, DOM context, computed styles and feedback).
+  then opens a comment composer. Added annotations appear in a tray for the
+  page (up to the original 20), with inline comment editing and
+  intent/priority selects. They are saved on this device by sanitized page URL
+  in `localStorage` (`tw-dsh-browser:annotations:v1`), reload with the page, and
+  can be removed or cleared, copied, or inserted into the chat draft as the
+  original "Design Feedback" Markdown (now also carrying **Priority**).
 - **Draw**: **Capture → Draw on screenshot** captures the visible guest with
   `capturePage`, shows a host canvas over the screenshot, and supports pen,
-  arrow and rectangle strokes in four colours with undo and clear. **Add to
-  chat draft** inserts a caption and attaches the composed PNG as
-  `browser-markup.png`.
+  arrow, rectangle and text-label tools in four colours. Snapshot-based
+  undo/redo and clear cover drawing, moves, resizes and deletes. A Select tool
+  moves shapes by dragging and shows four corner handles for resizing; Delete
+  removes the selected shape. **Add to chat draft** inserts a caption and
+  attaches the composed PNG as `browser-markup.png`.
 - **Result delivery**: text insertion uses the session-scope `inputActions`
   received by the sidebar slot (`insertText`) and does not submit the message;
   the user reviews the draft and sends it. PNG attachments are feature-detected
   through the conversation draft attachment APIs (`createDrafts` plus
   `addAttachments`). When those are unavailable the text path falls back to
-  the clipboard. Image clipboard write failed in the tested DSH Desktop window,
-  so attaching to the draft is the verified screenshot path.
+  the clipboard. **Copy image** hands a lazy `ClipboardItem` to
+  `navigator.clipboard.write` with its required Clipboard receiver and keeps a
+  DOM-selection fallback; a real click placed an image (`PNGf`) on the macOS
+  clipboard in the verification run.
 - **Responsive height fix**: a responsive guest now fills the pane height; the
   prior vertical centring combined with an auto-height child left the default
   viewport at about 150 px tall. The preset-mode centring is unchanged.
@@ -88,18 +96,19 @@ Not implemented yet:
 - Browser identity/user-agent switching, downloads/permission UI, search-engine
   picker, the original Radix/cmdk suggestion popover and settings panels.
 - Host-side DSH agent tools and the CDP-backed automation layer.
-- Annotation intent/priority editing, annotation persistence, richer markup
-  tools (text labels, redo, transform handles) and a full original chrome port.
+- The full original annotation/markup chrome beyond these fields (for example
+  Draw font controls, crop and a file-save dialog), and the original
+  annotation card layout.
 
 ## Verified
 
-On 2026-12-14 the Phase 3 bundle was reloaded into DSH Desktop 0.3.0-rc.2 on
-macOS and exercised through the real app window: Grab selected the example.com
-paragraph, inserted its context into the chat draft and attached its cropped
-screenshot; Annotate added a comment and its Markdown; Draw captured the full
-responsive viewport, drew/undid a pen stroke and attached the composed PNG.
-Escape cancelled an armed Grab; page navigation and the tools menu continued to
-work. Details are in
+On 2026-12-14 the Phase 4 bundle was reloaded into DSH Desktop 0.3.0-rc.2 on
+macOS and exercised through the real app window: Annotate comment/intent/priority
+editing and URL-keyed persistence after closing/reopening the Orca tab; Draw
+text, redo, select/move, corner-handle resize, rectangle/arrow and
+clear-then-undo; and PNG image copy verified on the macOS clipboard. Phase 3
+Grab/Annotate/Draw flows were retained. Details are in
+[`docs/phase4-verification.md`](docs/phase4-verification.md) and
 [`docs/phase3-verification.md`](docs/phase3-verification.md) and
 [`docs/phase2-verification.md`](docs/phase2-verification.md);
 the earlier milestones are in
@@ -158,11 +167,11 @@ it, and future DSH releases still need re-verification.
 1. Request DSH Desktop upstream APIs for persistent named profiles and cookie
    import, and for debugger/automation capabilities (the CDP layer, lease-scoped
    cookie/profile storage). These remain blocked by the bridge; see
-   [`docs/phase2-feasibility.md`](docs/phase2-feasibility.md).
+   [`docs/upstream-api-gaps.md`](docs/upstream-api-gaps.md).
 2. Add Host-side DSH tools and a Host/Client command channel for agent control,
    with the CDP limitation documented in the feasibility note.
-3. Continue annotation/markup parity: intent/priority editing, saved
-   annotations, text/shape labels and remaining original renderer UI.
+3. Optional polish: Draw font controls/crop and a file-save dialog, the
+   original annotation card layout, and more original chrome details.
 
 ## License and attribution
 

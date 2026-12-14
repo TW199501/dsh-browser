@@ -1,6 +1,12 @@
 import { Copy, Crosshair, Image as ImageIcon, X } from 'lucide-react'
 import { useState } from 'react'
-import type { BrowserGrabPayload, BrowserPageAnnotation } from '../shared/browser-grab-types'
+import {
+  GRAB_BUDGET,
+  type BrowserAnnotationIntent,
+  type BrowserAnnotationPriority,
+  type BrowserGrabPayload,
+  type BrowserPageAnnotation,
+} from '../shared/browser-grab-types'
 import { formatBrowserAnnotationsAsMarkdown } from '../renderer/components/browser-pane/annotate/browser-annotation-output'
 import { copyTextToClipboard } from './clipboard'
 import { formatGrabPayloadAsText } from './grab'
@@ -218,13 +224,30 @@ export function AnnotationsTray(props: {
   t: Translator
   onDeliverText: (text: string) => Promise<DeliverResult>
   onRemove: (id: string) => void
+  onUpdate: (
+    id: string,
+    patch: Partial<Pick<BrowserPageAnnotation, 'comment' | 'intent' | 'priority'>>,
+  ) => void
   onClear: () => void
   onClose: () => void
 }): React.JSX.Element {
-  const { annotations, t, onDeliverText, onRemove, onClear, onClose } = props
+  const { annotations, t, onDeliverText, onRemove, onUpdate, onClear, onClose } = props
   const [status, setStatus] = useState<string | null>(null)
   const [tone, setTone] = useState<'info' | 'error'>('info')
   const markdown = formatBrowserAnnotationsAsMarkdown([...annotations])
+  const intents: readonly BrowserAnnotationIntent[] = ['fix', 'change', 'question', 'approve']
+  const priorities: readonly BrowserAnnotationPriority[] = ['blocking', 'important', 'suggestion']
+  const intentLabels: Record<BrowserAnnotationIntent, string> = {
+    fix: t('capture.intent.fix'),
+    change: t('capture.intent.change'),
+    question: t('capture.intent.question'),
+    approve: t('capture.intent.approve'),
+  }
+  const priorityLabels: Record<BrowserAnnotationPriority, string> = {
+    blocking: t('capture.priority.blocking'),
+    important: t('capture.priority.important'),
+    suggestion: t('capture.priority.suggestion'),
+  }
 
   const deliver = async (): Promise<void> => {
     const result = await onDeliverText(markdown)
@@ -245,6 +268,9 @@ export function AnnotationsTray(props: {
           <h2 className="text-sm font-semibold">
             {t('capture.annotationsTitle')} ({annotations.length})
           </h2>
+          <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+            {t('capture.persistedHint')}
+          </p>
         </div>
         <button
           type="button"
@@ -267,9 +293,54 @@ export function AnnotationsTray(props: {
                     ? `“${annotation.payload.target.accessibility.accessibleName}”`
                     : ''}
                 </div>
-                <div className="mt-0.5 whitespace-pre-wrap break-words text-muted-foreground">
-                  {annotation.comment}
+                <div className="mt-1 flex flex-wrap gap-1">
+                  <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <span>{t('capture.intentLabel')}</span>
+                    <select
+                      value={annotation.intent}
+                      aria-label={`${t('capture.intentLabel')} ${index + 1}`}
+                      className="h-6 rounded border border-border bg-background px-1 text-[11px] text-foreground"
+                      onChange={(event) =>
+                        onUpdate(annotation.id, {
+                          intent: event.currentTarget.value as BrowserAnnotationIntent,
+                        })
+                      }
+                    >
+                      {intents.map((value) => (
+                        <option key={value} value={value}>
+                          {intentLabels[value]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <span>{t('capture.priorityLabel')}</span>
+                    <select
+                      value={annotation.priority}
+                      aria-label={`${t('capture.priorityLabel')} ${index + 1}`}
+                      className="h-6 rounded border border-border bg-background px-1 text-[11px] text-foreground"
+                      onChange={(event) =>
+                        onUpdate(annotation.id, {
+                          priority: event.currentTarget.value as BrowserAnnotationPriority,
+                        })
+                      }
+                    >
+                      {priorities.map((value) => (
+                        <option key={value} value={value}>
+                          {priorityLabels[value]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
+                <textarea
+                  rows={2}
+                  maxLength={GRAB_BUDGET.annotationCommentMaxLength}
+                  value={annotation.comment}
+                  aria-label={`${t('capture.commentLabel')} ${index + 1}`}
+                  onChange={(event) => onUpdate(annotation.id, { comment: event.currentTarget.value })}
+                  className="mt-1 w-full resize-y rounded border border-border bg-background p-1 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                />
               </div>
               <button
                 type="button"
