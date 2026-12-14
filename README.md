@@ -98,8 +98,8 @@ macOS and exercised through the real app window: Grab selected the example.com
 paragraph, inserted its context into the chat draft and attached its cropped
 screenshot; Annotate added a comment and its Markdown; Draw captured the full
 responsive viewport, drew/undid a pen stroke and attached the composed PNG.
-Escape cancelled an armed Grab, and the earlier Phase 2 behaviours still
-worked. Details are in
+Escape cancelled an armed Grab; page navigation and the tools menu continued to
+work. Details are in
 [`docs/phase3-verification.md`](docs/phase3-verification.md) and
 [`docs/phase2-verification.md`](docs/phase2-verification.md);
 the earlier milestones are in
