@@ -12,12 +12,50 @@ export interface BrowserPageState extends BrowserPage {
 export type BrowserPagePatch = Partial<
   Pick<
     BrowserPageState,
-    'title' | 'url' | 'faviconUrl' | 'loading' | 'canGoBack' | 'canGoForward' | 'started' | 'error'
+    | 'title'
+    | 'url'
+    | 'faviconUrl'
+    | 'loading'
+    | 'canGoBack'
+    | 'canGoForward'
+    | 'started'
+    | 'error'
+    | 'viewportPresetId'
   >
 >
 
 /** Locale lookup supplied by DSH's `ctx.locale.bind(namespace)`. */
 export type Translator = (key: string, vars?: Record<string, string | number>) => string
+
+/** Payload of the webview `found-in-page` DOM event. */
+export interface FoundInPageResult {
+  requestId: number
+  activeMatchOrdinal: number
+  matches: number
+  finalUpdate?: boolean
+  selectionArea?: { x: number; y: number; width: number; height: number }
+}
+
+/** Payload fields used from the webview `context-menu` DOM event. */
+export interface WebviewContextMenuData {
+  x: number
+  y: number
+  linkURL: string
+  linkText: string
+  pageURL: string
+  frameURL: string
+  srcURL: string
+  mediaType: string
+  selectionText: string
+  isEditable: boolean
+  hasImageContents: boolean
+}
+
+/** A context-menu request with coordinates translated to the host page. */
+export interface BrowserContextMenuRequest extends WebviewContextMenuData {
+  clientX: number
+  clientY: number
+}
 
 /** Per-page operations the multi-tab toolbar uses. */
 export interface LeasedWebviewController {
@@ -26,4 +64,11 @@ export interface LeasedWebviewController {
   goForward: () => void
   reload: () => void
   stop: () => void
+  findInPage: (
+    text: string,
+    options?: { forward?: boolean; findNext?: boolean },
+  ) => void
+  stopFindInPage: (action?: 'clearSelection' | 'keepSelection' | 'activateSelection') => void
+  onFoundInPage: (listener: (result: FoundInPageResult) => void) => () => void
+  editCommand: (command: 'copy' | 'cut' | 'paste' | 'selectAll') => void
 }

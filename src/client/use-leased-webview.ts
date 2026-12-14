@@ -1,6 +1,13 @@
 import { useEffect, useRef } from 'react'
 import type { DesktopBrowserBridge } from './bridge'
-import type { BrowserPagePatch, LeasedWebviewController, Translator } from './types'
+import type {
+  BrowserContextMenuRequest,
+  BrowserPagePatch,
+  FoundInPageResult,
+  LeasedWebviewController,
+  Translator,
+  WebviewContextMenuData,
+} from './types'
 import { pickDisplayableFaviconUrl } from '../renderer/components/browser-pane/describe-page/browser-favicon-url'
 
 interface LeasedWebviewElement extends HTMLElement {
@@ -15,6 +22,12 @@ interface LeasedWebviewElement extends HTMLElement {
   goForward(): void
   stop?: () => void
   clearHistory?: () => void
+  findInPage?: (text: string, options?: { forward?: boolean; findNext?: boolean }) => number | void
+  stopFindInPage?: (action?: 'clearSelection' | 'keepSelection' | 'activateSelection') => void
+  copy?: () => void
+  cut?: () => void
+  paste?: () => void
+  selectAll?: () => void
 }
 
 interface UseLeasedWebviewOptions {
@@ -26,6 +39,8 @@ interface UseLeasedWebviewOptions {
   onPatch: (patch: BrowserPagePatch) => void
   /** DSH main approved an HTTP(S) popup from this guest; open it as a new Orca tab. */
   onOpenRequested: (url: string) => void
+  /** A right-click request from the guest, with host-page client coordinates. */
+  onContextMenu?: (request: BrowserContextMenuRequest) => void
 }
 
 function errorText(error: unknown): string {
@@ -60,6 +75,7 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
   const readyRef = useRef(false)
   const pendingRef = useRef<string | null>(options.initialUrl || null)
   const aliveRef = useRef(true)
+  const findListenersRef = useRef(new Set<(result: FoundInPageResult) => void>())
 
   const patch = (next: BrowserPagePatch): void => {
     if (!aliveRef.current) return
@@ -159,6 +175,50 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
     }
   }
 
+  const findInPage = (
+    text: string,
+    options?: { forward?: boolean; findNext?: boolean },
+  ): void => {
+    const el = webviewRef.current
+    if (el === null || typeof el.findInPage !== 'function') return
+    try {
+      el.findInPage(text, options)
+    } catch {
+      // The guest may be mid-teardown during a tab close or navigation.
+    }
+  }
+
+  const stopFindInPage = (
+    action: 'clearSelection' | 'keepSelection' | 'activateSelection' = 'clearSelection',
+  ): void => {
+    const el = webviewRef.current
+    if (el === null || typeof el.stopFindInPage !== 'function') return
+    try {
+      el.stopFindInPage(action)
+    } catch {
+      // Same teardown race as findInPage.
+    }
+  }
+
+  const onFoundInPage = (listener: (result: FoundInPageResult) => void): (() => void) => {
+    findListenersRef.current.add(listener)
+    return () => {
+      findListenersRef.current.delete(listener)
+    }
+  }
+
+  const editCommand = (command: 'copy' | 'cut' | 'paste' | 'selectAll'): void => {
+    const el = webviewRef.current
+    if (el === null) return
+    const method = el[command]
+    if (typeof method !== 'function') return
+    try {
+      method.call(el)
+    } catch (error) {
+      patch({ error: optionsRef.current.t('error.command', { message: errorText(error) }) })
+    }
+  }
+
   const commandsRef = useRef<LeasedWebviewController | null>(null)
   commandsRef.current = {
     navigate,
@@ -166,6 +226,10 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
     goForward: () => runGuestCommand('goForward'),
     reload: () => runGuestCommand('reload'),
     stop: () => runGuestCommand('stop'),
+    findInPage,
+    stopFindInPage,
+    onFoundInPage,
+    editCommand,
   }
   const controllerRef = useRef<LeasedWebviewController | null>(null)
   if (controllerRef.current === null) {
@@ -175,6 +239,10 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
       goForward: () => commandsRef.current?.goForward(),
       reload: () => commandsRef.current?.reload(),
       stop: () => commandsRef.current?.stop(),
+      findInPage: (text, findOptions) => commandsRef.current?.findInPage(text, findOptions),
+      stopFindInPage: (action) => commandsRef.current?.stopFindInPage(action),
+      onFoundInPage: (listener) => commandsRef.current?.onFoundInPage(listener) ?? (() => {}),
+      editCommand: (command) => commandsRef.current?.editCommand(command),
     }
   }
 
@@ -285,6 +353,53 @@ export function useLeasedWebview(options: UseLeasedWebviewOptions): {
           const favicons = (event as Event & { favicons?: readonly string[] }).favicons
           const faviconUrl = pickDisplayableFaviconUrl(favicons)
           if (faviconUrl !== null) patch({ faviconUrl })
+        }, listen)
+        el.addEventListener('found-in-page', (event) => {
+          if (closed) return
+          const result = (event as Event & { result?: FoundInPageResult }).result
+          if (result === undefined) return
+          for (const listener of [...findListenersRef.current]) {
+            try {
+              listener(result)
+            } catch (error) {
+              console.error('tw-dsh-browser: found-in-page listener failed', error)
+            }
+          }
+        }, listen)
+        el.addEventListener('context-menu', (event) => {
+          if (closed) return
+          const raw = (event as Event & { params?: Partial<WebviewContextMenuData> }).params ?? {
+            x: 0,
+            y: 0,
+          }
+          let clientX = raw.x ?? 0
+          let clientY = raw.y ?? 0
+          try {
+            const rect = el?.getBoundingClientRect()
+            if (rect !== undefined && el !== undefined) {
+              const sx = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1
+              const sy = el.offsetHeight > 0 ? rect.height / el.offsetHeight : 1
+              clientX = rect.left + (raw.x ?? 0) * sx
+              clientY = rect.top + (raw.y ?? 0) * sy
+            }
+          } catch {
+            // Fall back to guest coordinates if the host rect is unavailable.
+          }
+          optionsRef.current.onContextMenu?.({
+            x: raw.x ?? 0,
+            y: raw.y ?? 0,
+            linkURL: raw.linkURL ?? '',
+            linkText: raw.linkText ?? '',
+            pageURL: raw.pageURL ?? '',
+            frameURL: raw.frameURL ?? '',
+            srcURL: raw.srcURL ?? '',
+            mediaType: raw.mediaType ?? 'none',
+            selectionText: raw.selectionText ?? '',
+            isEditable: raw.isEditable ?? false,
+            hasImageContents: raw.hasImageContents ?? false,
+            clientX,
+            clientY,
+          })
         }, listen)
         for (const name of ['render-process-gone', 'destroyed']) {
           el.addEventListener(name, () => {

@@ -1,15 +1,18 @@
-# dsh-browser
+# dsh-browser-webview
 
 DSH (DeepSeek Harness) plugin for an Orca-style browser in the right Sidebar.
 This repository is a fresh implementation target for the browser; it does not
 modify the original `elf-express/dsh-browser` Electron plugin.
 
-## Status: Phase 1
+## Status: Phase 2 (client-side batch)
 
 Phase 0 proved that a third-party DSH Client plugin can use DSH Desktop's
 browser lease bridge and render its own Electron `<webview>` in a right-Sidebar
-tab. Phase 1 turns that spike into a small multi-tab browser and starts bringing
-in the original Orca chrome.
+tab. Phase 1 turned that spike into a multi-tab browser and brought in original
+Orca chrome. Phase 2 adds more of the original browser behaviour that can be
+implemented with the leased webview on the Client side. The package name stays
+`@tw199501/dsh-browser` (the DSH entry id); only the repository and checkout
+directory are named `dsh-browser-webview`.
 
 Implemented in this snapshot:
 
@@ -32,26 +35,44 @@ Implemented in this snapshot:
   this plugin's DSH locale through the original `translate` host contract.
 - Style isolation: Tailwind theme/utilities only (no global preflight), with
   shadcn-style semantic colors mapped onto DSH theme tokens.
+- **Omnibox suggestions**: the original `browser-address-bar-suggestions` and
+  history-matching code now powers a keyboard-navigable suggestion list. Browser
+  history is persisted in `localStorage` under the original
+  `orca-browser:history:v1` key. Known URLs and search suggestions both appear.
+- **Find**: a themed find bar uses the webview's native `findInPage` session,
+  shows active/total matches, supports previous/next and Escape, and is also
+  available from the browser tools menu. Cmd/Ctrl+F opens it when focus is in
+  the browser chrome.
+- **Viewport presets**: the original mobile/tablet/laptop/desktop presets resize
+  and scale the guest inside the pane. This is CSS viewport sizing, not CDP
+  device emulation, so devicePixelRatio and touch emulation are not reproduced.
+- **Context menu**: a custom menu built from the webview `context-menu` event
+  offers link/image actions, copy/cut/paste/select-all, back, forward and reload.
+- **Session profiles**: named profiles in the tools menu select a different
+  DSH lease workspace key for new tabs, giving each profile a separate partition
+  for the current DSH process. Profile names are stored in `localStorage`.
 
 Not implemented yet:
 
-- The rest of the original renderer: full address-bar suggestions/edit sessions,
-  browser history UI, search-engine picker, profiles/session manager, cookie
-  import, browser identity/user-agent switching, viewport presets, find, custom
-  context menus, downloads/permission UI, annotation/Grab/Draw, and settings.
-- Persistent profiles: DSH Desktop's leased partitions live for the current
-  process only.
-- Host-side DSH tools and the CDP-backed agent automation.
+- Cookie import and persistent profiles. DSH Desktop's current bridge exposes
+  only `acquire`/`release`/`onOpenRequested`, and its partitions are process
+  local; see [`docs/phase2-feasibility.md`](docs/phase2-feasibility.md).
+- Browser identity/user-agent switching, downloads/permission UI, search-engine
+  picker, the original Radix/cmdk suggestion popover and settings panels.
+- Annotation, Grab and Draw (a larger renderer + guest-script port).
+- Host-side DSH agent tools and the CDP-backed automation layer.
 
 ## Verified
 
-On 2026-12-14 the Phase 1 bundle was reloaded into DSH Desktop 0.3.0-rc.2 on
-macOS and exercised through the real app window. Navigation, history Back and
-Forward, reload, creating two internal tabs, switching between them with
-independent URLs, closing an internal tab, closing the last internal tab, and
-restoring the previously open Timeline sidebar tab all behaved as expected.
-Details are in [`docs/phase1-verification.md`](docs/phase1-verification.md);
-the earlier bridge spike is in
+On 2026-12-14 the Phase 2 bundle was reloaded into DSH Desktop 0.3.0-rc.2 on
+macOS and exercised through the real app window: omnibox suggestions, persisted
+history suggestions, find with match counts and Escape, a scaled mobile
+viewport, link/page context menus (including opening a link in a new internal
+tab) and a named session profile. Phase 1 navigation, multi-tab switching and
+close behaviour still worked. Details are in
+[`docs/phase2-verification.md`](docs/phase2-verification.md);
+the earlier milestones are in
+[`docs/phase1-verification.md`](docs/phase1-verification.md) and
 [`docs/phase0-verification.md`](docs/phase0-verification.md).
 
 ## Build
@@ -103,9 +124,9 @@ it, and future DSH releases still need re-verification.
 
 ## Next steps
 
-1. Port more of the original renderer (omnibox suggestions, toolbars/menus,
-   error/retry UI) once the adapter surface it needs is implemented.
-2. Add Host-side DSH tools and a Host/Client command channel for agent control.
+1. Port annotation/Grab/Draw using `executeJavaScript` + `capturePage`.
+2. Add Host-side DSH tools and a Host/Client command channel for agent control,
+   with the CDP limitation documented in the feasibility note.
 3. Decide which Desktop-only capabilities need an upstream DSH extension API:
    persistent named profiles, cookie import, debugger-based viewport/DevTools,
    and CDP-backed automation.
