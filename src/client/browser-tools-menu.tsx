@@ -1,12 +1,14 @@
 import {
   Check,
   Crosshair,
+  Download,
   MessageSquare,
   MessageSquarePlus,
   MoreHorizontal,
   PenLine,
   Plus,
   Search,
+  Upload,
 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -31,6 +33,8 @@ export interface BrowserToolsMenuProps {
   onStartAnnotate: () => void
   onStartDraw: () => void
   onOpenAnnotations: () => void
+  onExportBackup: () => void
+  onImportBackup: (raw: string) => void
 }
 
 function shortPresetLabel(preset: BrowserViewportPreset): string {
@@ -41,9 +45,18 @@ function shortPresetLabel(preset: BrowserViewportPreset): string {
 export function BrowserToolsMenu(props: BrowserToolsMenuProps): React.JSX.Element {
   const { t, viewportPresetId, onFind, onViewportChange } = props
   const { profiles, selectedProfileId, onSelectProfile, onCreateProfile } = props
-  const { annotationCount, onStartGrab, onStartAnnotate, onStartDraw, onOpenAnnotations } = props
+  const {
+    annotationCount,
+    onStartGrab,
+    onStartAnnotate,
+    onStartDraw,
+    onOpenAnnotations,
+    onExportBackup,
+    onImportBackup,
+  } = props
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -67,6 +80,25 @@ export function BrowserToolsMenu(props: BrowserToolsMenuProps): React.JSX.Elemen
 
   return (
     <div ref={rootRef} className="relative shrink-0">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,application/json"
+        aria-hidden="true"
+        tabIndex={-1}
+        className="hidden"
+        onChange={(event) => {
+          const input = event.currentTarget
+          const file = input.files?.[0]
+          input.value = ''
+          if (file === undefined) return
+          close()
+          void file
+            .text()
+            .then(onImportBackup)
+            .catch(() => onImportBackup(''))
+        }}
+      />
       <button
         type="button"
         aria-label={t('tools.label')}
@@ -213,6 +245,37 @@ export function BrowserToolsMenu(props: BrowserToolsMenuProps): React.JSX.Elemen
           </button>
           <div className="px-2 pb-1 pt-1.5 text-[11px] leading-4 text-muted-foreground">
             {t('profile.note')}
+          </div>
+          <div className="my-1 h-px bg-border" role="separator" />
+          <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground">
+            {t('backup.section')}
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            className={itemClass}
+            onClick={() => {
+              close()
+              onExportBackup()
+            }}
+          >
+            <Download className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="flex-1">{t('backup.export')}</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={itemClass}
+            onClick={() => {
+              close()
+              fileInputRef.current?.click()
+            }}
+          >
+            <Upload className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="flex-1">{t('backup.import')}</span>
+          </button>
+          <div className="px-2 pb-1 pt-1.5 text-[11px] leading-4 text-muted-foreground">
+            {t('backup.note')}
           </div>
         </div>
       )}

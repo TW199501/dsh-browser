@@ -59,29 +59,33 @@ function coerceAnnotation(value: unknown): BrowserPageAnnotation | null {
   }
 }
 
+/** Validate an unknown URL-indexed annotation map (from storage or backup). */
+export function sanitizeAnnotationsByUrl(parsed: unknown): Record<string, BrowserPageAnnotation[]> {
+  if (!isRecord(parsed)) return {}
+  const result: Record<string, BrowserPageAnnotation[]> = {}
+  for (const [url, list] of Object.entries(parsed)) {
+    const key = annotationUrlKey(url)
+    if (key === '' || !Array.isArray(list)) continue
+    const annotations: BrowserPageAnnotation[] = []
+    const ids = new Set<string>()
+    for (const value of list) {
+      const annotation = coerceAnnotation(value)
+      if (annotation === null || ids.has(annotation.id)) continue
+      ids.add(annotation.id)
+      annotations.push(annotation)
+      if (annotations.length >= GRAB_BUDGET.annotationsMaxPerPage) break
+    }
+    if (annotations.length > 0) result[key] = annotations
+  }
+  return result
+}
+
 /** Read the URL-indexed annotations, ignoring malformed or tampered entries. */
 export function loadAnnotationsByUrl(): Record<string, BrowserPageAnnotation[]> {
   try {
     const raw = localStorage.getItem(ANNOTATIONS_STORAGE_KEY)
     if (raw === null) return {}
-    const parsed: unknown = JSON.parse(raw)
-    if (!isRecord(parsed)) return {}
-    const result: Record<string, BrowserPageAnnotation[]> = {}
-    for (const [url, list] of Object.entries(parsed)) {
-      const key = annotationUrlKey(url)
-      if (key === '' || !Array.isArray(list)) continue
-      const annotations: BrowserPageAnnotation[] = []
-      const ids = new Set<string>()
-      for (const value of list) {
-        const annotation = coerceAnnotation(value)
-        if (annotation === null || ids.has(annotation.id)) continue
-        ids.add(annotation.id)
-        annotations.push(annotation)
-        if (annotations.length >= GRAB_BUDGET.annotationsMaxPerPage) break
-      }
-      if (annotations.length > 0) result[key] = annotations
-    }
-    return result
+    return sanitizeAnnotationsByUrl(JSON.parse(raw))
   } catch (error) {
     console.warn('tw-dsh-browser: could not load saved annotations', error)
     return {}

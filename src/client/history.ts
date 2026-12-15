@@ -22,13 +22,37 @@ function isHistoryEntry(value: unknown): value is BrowserHistoryEntry {
   )
 }
 
+/** Validate and normalize history entries from storage or a backup file. */
+export function sanitizeHistoryEntries(value: unknown): BrowserHistoryEntry[] {
+  if (!Array.isArray(value)) return []
+  const result: BrowserHistoryEntry[] = []
+  const seen = new Set<string>()
+  for (const entry of value) {
+    if (!isHistoryEntry(entry) || !/^https?:\/\//i.test(entry.url)) continue
+    const normalizedUrl = normalizeBrowserHistoryUrl(entry.url)
+    if (seen.has(normalizedUrl)) continue
+    seen.add(normalizedUrl)
+    const faviconUrl = entry.faviconUrl
+    result.push({
+      url: entry.url,
+      normalizedUrl,
+      title: entry.title.slice(0, 300) || entry.url,
+      faviconUrl:
+        typeof faviconUrl === 'string' && /^https?:\/\//i.test(faviconUrl) ? faviconUrl : null,
+      lastVisitedAt: Number.isFinite(entry.lastVisitedAt) ? Math.max(0, entry.lastVisitedAt) : 0,
+      visitCount: Number.isFinite(entry.visitCount)
+        ? Math.max(1, Math.floor(entry.visitCount))
+        : 1,
+    })
+  }
+  return result.sort((a, b) => b.lastVisitedAt - a.lastVisitedAt).slice(0, MAX_BROWSER_HISTORY_ENTRIES)
+}
+
 export function loadBrowserHistory(): BrowserHistoryEntry[] {
   try {
     const raw = globalThis.localStorage.getItem(BROWSER_HISTORY_STORAGE_KEY)
     if (raw === null) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed.filter(isHistoryEntry).slice(0, MAX_BROWSER_HISTORY_ENTRIES)
+    return sanitizeHistoryEntries(JSON.parse(raw))
   } catch {
     return []
   }

@@ -1,6 +1,6 @@
 {
   "name": "@tw199501/dsh-browser",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Orca-style browser tab for the DeepSeek Harness right sidebar",
@@ -10,7 +10,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "check": "pnpm run typecheck && pnpm run build && node --check client.js"
+    "test": "node scripts/test.mjs",
+    "release:check": "node scripts/release-check.mjs",
+    "check": "pnpm run typecheck && pnpm run release:check && pnpm run test && pnpm run build && node --check client.js"
   },
   "exports": {
     ".": "./index.js",
@@ -25,6 +27,7 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
     "docs",
     "LICENSE",
     "NOTICE"
@@ -51,6 +54,7 @@
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
+    "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "^0.28.2",
