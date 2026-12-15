@@ -20,6 +20,11 @@ import {
   loadAnnotationsByUrl,
   saveAnnotationsByUrl,
 } from './annotation-store'
+import {
+  mergeBrowserBackup,
+  parseBrowserBackup,
+  serializeBrowserBackup,
+} from './backup'
 import { AddressBar } from './address-bar'
 import { getDesktopBrowserBridge } from './bridge'
 import { BrowserContextMenu } from './browser-context-menu'
@@ -448,6 +453,67 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
     })
   }
 
+  const exportBrowserBackup = async (): Promise<void> => {
+    let blob: Blob
+    try {
+      blob = new Blob(
+        [serializeBrowserBackup({ annotations: annotationsByUrl, history })],
+        { type: 'application/json' },
+      )
+    } catch {
+      setCaptureNotice(t('backup.exportFailed', { message: 'could not build JSON' }))
+      return
+    }
+    if (onSaveImage === undefined) {
+      setCaptureNotice(t('backup.exportFailed', { message: 'file save service unavailable' }))
+      return
+    }
+    try {
+      const result = await onSaveImage(
+        blob,
+        `dsh-browser-backup-${new Date().toISOString().slice(0, 10)}.json`,
+        'download',
+      )
+      if (result.status === 'cancelled') {
+        setCaptureNotice(t('backup.exportCancelled'))
+      } else if (!result.ok) {
+        setCaptureNotice(t('backup.exportFailed', { message: result.error ?? 'unknown error' }))
+      } else if (result.status === 'saved') {
+        setCaptureNotice(t('backup.savedTo', { path: result.path ?? '' }))
+      } else {
+        setCaptureNotice(t('backup.exported'))
+      }
+    } catch (error) {
+      setCaptureNotice(
+        t('backup.exportFailed', {
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+  }
+
+  const importBrowserBackup = (raw: string): void => {
+    const parsed = parseBrowserBackup(raw)
+    if (!parsed.ok) {
+      setCaptureNotice(
+        t(parsed.error === 'unsupported' ? 'backup.unsupported' : 'backup.invalid'),
+      )
+      return
+    }
+    const merged = mergeBrowserBackup(
+      { annotations: annotationsByUrl, history },
+      parsed.backup,
+    )
+    setAnnotationsByUrl(merged.annotations)
+    setHistory(merged.history)
+    setCaptureNotice(
+      t('backup.imported', {
+        annotations: merged.importedAnnotations,
+        history: merged.importedHistory,
+      }),
+    )
+  }
+
   const navigateActiveTo = (rawUrl: string): boolean => {
     const result = resolveAddressInput(rawUrl)
     if (!result.ok) {
@@ -734,6 +800,8 @@ export function OrcaBrowser(props: OrcaBrowserProps): React.JSX.Element {
             setContextMenu(null)
             setAnnotationsOpen(true)
           }}
+          onExportBackup={() => void exportBrowserBackup()}
+          onImportBackup={importBrowserBackup}
         />
       </BrowserNavigationControlRow>
       {activeError !== null && (

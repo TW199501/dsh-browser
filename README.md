@@ -4,7 +4,7 @@ DSH (DeepSeek Harness) plugin for an Orca-style browser in the right Sidebar.
 This repository is a fresh implementation target for the browser; it does not
 modify the original `elf-express/dsh-browser` Electron plugin.
 
-## Status: Phase 6 (Draw history & exports)
+## Status: Phase 7 (plugin polish & backup)
 
 Phase 0 proved that a third-party DSH Client plugin can use DSH Desktop's
 browser lease bridge and render its own Electron `<webview>` in a right-Sidebar
@@ -17,7 +17,9 @@ editing and URL-keyed persistence, Draw redo/text/select-and-resize tools, and
 fixes the image clipboard path. Phase 5 adds Draw font controls, crop, PNG
 download/save-as, and closes the Delete-key/swatch verification gaps. Phase 6
 adds undoable crops, JPEG/PDF export, double-click text editing and a layer
-panel. The package name stays
+panel. Phase 7 adds per-layer visibility, JSON backup/merge for annotations and
+history, automated regression tests and release documentation. The package
+name stays
 `@tw199501/dsh-browser` (the DSH entry id); only the repository and checkout
 directory are named `dsh-browser-webview`.
 
@@ -84,7 +86,16 @@ Implemented in this snapshot:
   **Export format** selects PNG, JPEG or single-page PDF; **Download** and
   **Save as…** use DSH's `fileActions.save` service. Double-clicking a text
   label with the Select tool edits its content and style. The **Layers** panel
-  lists shapes, selects them and moves/deletes entries with Undo/Redo.
+  lists shapes, selects them, toggles visibility and moves/deletes entries.
+  Hidden layers stay off the canvas and exports; selection, visibility and
+  order changes are Undo/Redo snapshots. Text labels resize with the same
+  Select-tool corner handles (no separate text-size handle is needed).
+- **Backup & restore**: Browser tools has **匯出備份 JSON** /
+  **匯入備份 JSON（合併）**. Export uses DSH's `fileActions.save` service. The
+  versioned `tw-dsh-browser-backup` v1 file contains URL-keyed annotations and
+  browser history only — not cookies, sign-in state or bookmarks (this plugin
+  has no bookmark store). Import re-validates and merges by annotation id and
+  normalized history URL, preserves local-only entries, and reports counts.
 - **Result delivery**: text insertion uses the session-scope `inputActions`
   received by the sidebar slot (`insertText`) and does not submit the message;
   the user reviews the draft and sends it. PNG attachments are feature-detected
@@ -106,8 +117,8 @@ Not implemented yet:
 - Browser identity/user-agent switching, downloads/permission UI, search-engine
   picker, the original Radix/cmdk suggestion popover and settings panels.
 - Host-side DSH agent tools and the CDP-backed automation layer.
-- The original Radix/cmdk suggestion popover, original annotation card layout,
-  text-size handles, layer visibility toggles and other optional chrome polish.
+- The original Radix/cmdk suggestion popover, original annotation card layout
+  and other optional chrome polish.
 
 ## Verified
 
@@ -132,12 +143,23 @@ the earlier milestones are in
 [`docs/phase1-verification.md`](docs/phase1-verification.md) and
 [`docs/phase0-verification.md`](docs/phase0-verification.md).
 
+On the same day the Phase 7 bundle was exercised in DSH Desktop: per-layer
+hide/show with Undo→Redo, JSON backup export, clearing the page annotation,
+re-importing the backup and reopening the restored annotation, and JPEG/PDF
+Save As through the native save sheet (617×1336 files, PDF one page with
+`/Im0`). Test downloads and annotations were removed. Details are in
+[`docs/phase7-verification.md`](docs/phase7-verification.md).
+
 ## Build
 
 ```bash
 pnpm install
-pnpm run check   # tsc --noEmit, then Tailwind + esbuild, then node --check client.js
+pnpm run check   # tsc, version/CHANGELOG check, tests, Tailwind + esbuild, node --check
 ```
+
+Release steps and the annotated-tag convention are in
+[`RELEASING.md`](RELEASING.md); user-facing changes are tracked in
+[`CHANGELOG.md`](CHANGELOG.md).
 
 `client.js` is generated from `src/client/index.tsx` and the ported files under
 `src/renderer` and `src/shared`. Edit the sources, not the generated bundle.
@@ -188,9 +210,8 @@ it, and future DSH releases still need re-verification.
 2. When those APIs exist, add Host-side DSH tools and a Host/Client command
    channel for agent control, with the CDP limitation documented in the
    feasibility note.
-3. Optional local polish: Layers visibility toggle, text-size handles,
-   per-format Save As tests, release automation / CHANGELOG, and more original
-   chrome details.
+3. Optional local polish: more original chrome details and accessibility /
+   keyboard improvements.
 
 ## License and attribution
 

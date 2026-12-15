@@ -3,6 +3,8 @@ import {
   Copy,
   Crop,
   Download,
+  Eye,
+  EyeOff,
   Layers,
   MessageSquarePlus,
   MousePointer2,
@@ -58,6 +60,7 @@ interface Stroke {
   text?: string
   fontFamily?: FontFamily
   fontWeight?: 'normal' | 'bold'
+  hidden?: boolean
 }
 
 interface PendingText {
@@ -293,11 +296,15 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     const all = currentStrokeRef.current === null
       ? strokesRef.current
       : [...strokesRef.current, currentStrokeRef.current]
-    for (const stroke of all) drawStroke(ctx, stroke)
+    for (const stroke of all) {
+      if (stroke.hidden !== true) drawStroke(ctx, stroke)
+    }
     const selectedIndex = selectedIndexRef.current
     if (selectedIndex !== null) {
       const selected = strokesRef.current[selectedIndex]
-      if (selected !== undefined) drawSelection(ctx, selected, canvas.width)
+      if (selected !== undefined && selected.hidden !== true) {
+        drawSelection(ctx, selected, canvas.width)
+      }
     }
     if (tool === 'crop' && cropRectRef.current !== null) {
       drawCropMask(ctx, cropRectRef.current, canvas.width, canvas.height)
@@ -432,22 +439,26 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     if (tool === 'select') {
       const selectedIndex = selectedIndexRef.current
       if (selectedIndex !== null && selectedIndex < strokesRef.current.length) {
-        const bounds = strokeBounds(ctx, strokesRef.current[selectedIndex])
-        const corners = cornersOf(bounds)
-        const radius = handleHitRadius(canvas.width)
-        const hitCorner = corners.findIndex(
-          (corner) =>
-            Math.abs(point.x - corner.x) <= radius && Math.abs(point.y - corner.y) <= radius,
-        )
-        if (hitCorner >= 0) {
-          startTransform(event, 'resize', selectedIndex, point, corners[3 - hitCorner], bounds)
-          return
+        const selectedShape = strokesRef.current[selectedIndex]
+        if (selectedShape.hidden !== true) {
+          const bounds = strokeBounds(ctx, selectedShape)
+          const corners = cornersOf(bounds)
+          const radius = handleHitRadius(canvas.width)
+          const hitCorner = corners.findIndex(
+            (corner) =>
+              Math.abs(point.x - corner.x) <= radius && Math.abs(point.y - corner.y) <= radius,
+          )
+          if (hitCorner >= 0) {
+            startTransform(event, 'resize', selectedIndex, point, corners[3 - hitCorner], bounds)
+            return
+          }
         }
       }
       const padding = Math.max(4, canvas.width / 140)
       let hitIndex = -1
       for (let index = strokesRef.current.length - 1; index >= 0; index -= 1) {
         const shape = strokesRef.current[index]
+        if (shape.hidden === true) continue
         if (pointInBounds(point, strokeBounds(ctx, shape), padding)) {
           hitIndex = index
           break
@@ -515,7 +526,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     let hitIndex = -1
     for (let index = strokesRef.current.length - 1; index >= 0; index -= 1) {
       const shape = strokesRef.current[index]
-      if (shape.tool !== 'text') continue
+      if (shape.tool !== 'text' || shape.hidden === true) continue
       if (pointInBounds(point, strokeBounds(ctx, shape), padding)) {
         hitIndex = index
         break
@@ -611,6 +622,14 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
 
   const selectLayer = (index: number): void => {
     if (index < 0 || index >= strokesRef.current.length) return
+    if (strokesRef.current[index].hidden === true) {
+      selectedIndexRef.current = null
+      setStatus(t('draw.hiddenLayerHint'))
+      setStatusTone('info')
+      bumpHistory()
+      redraw()
+      return
+    }
     cropStartRef.current = null
     cropRectRef.current = null
     setCropRect(null)
@@ -621,6 +640,24 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     setStatus(t('draw.selectHint'))
     setStatusTone('info')
     bumpHistory()
+    redraw()
+  }
+
+  const toggleLayerVisibility = (index: number): void => {
+    const shape = strokesRef.current[index]
+    if (shape === undefined) return
+    const before = captureSnapshot()
+    if (before === null) return
+    undoRef.current.push(before)
+    redoRef.current = []
+    const next = cloneStroke(shape)
+    next.hidden = next.hidden !== true
+    strokesRef.current[index] = next
+    if (next.hidden === true && selectedIndexRef.current === index) {
+      selectedIndexRef.current = null
+    }
+    bumpHistory()
+    setStatus(null)
     redraw()
   }
 
@@ -1350,14 +1387,32 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
                           : 'border-border'
                       }`}
                     >
-                      <button
-                        type="button"
-                        title={layerLabel(stroke)}
-                        className="block w-full truncate text-left"
-                        onClick={() => selectLayer(index)}
-                      >
-                        {layerLabel(stroke)}
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          title={layerLabel(stroke)}
+                          className={`block min-w-0 flex-1 truncate text-left ${
+                            stroke.hidden === true ? 'text-muted-foreground line-through' : ''
+                          }`}
+                          onClick={() => selectLayer(index)}
+                        >
+                          {layerLabel(stroke)}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t(stroke.hidden === true ? 'draw.showLayer' : 'draw.hideLayer')}
+                          title={t(stroke.hidden === true ? 'draw.showLayer' : 'draw.hideLayer')}
+                          aria-pressed={stroke.hidden !== true}
+                          className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                          onClick={() => toggleLayerVisibility(index)}
+                        >
+                          {stroke.hidden === true ? (
+                            <EyeOff className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <Eye className="size-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
                       <div className="mt-0.5 flex items-center gap-0.5">
                         <button
                           type="button"
