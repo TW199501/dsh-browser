@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches:
+      - main
       - dev
       - release
       - 'hotfix/**'
@@ -30,3 +31,13 @@ jobs:
     steps:
       - name: Require check job success
         run: test "${{ needs.check.result }}" = "success"
+
+  notify-index:
+    needs: [ci]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger plugin index rebuild
+        env:
+          GH_TOKEN: ${{ secrets.INDEX_DISPATCH_TOKEN }}
+        run: gh api repos/TW199501/dsh-plugin-index/actions/workflows/rebuild.yml/dispatches -f ref=main
