@@ -4,7 +4,7 @@ DSH (DeepSeek Harness) plugin for an Orca-style browser in the right Sidebar.
 This repository is a fresh implementation target for the browser; it does not
 modify the original `elf-express/dsh-browser` Electron plugin.
 
-## Status: Phase 5 (Draw polish)
+## Status: Phase 6 (Draw history & exports)
 
 Phase 0 proved that a third-party DSH Client plugin can use DSH Desktop's
 browser lease bridge and render its own Electron `<webview>` in a right-Sidebar
@@ -15,7 +15,9 @@ and Draw workflows using the original guest selection scripts, webview
 `capturePage`, and a host-side annotation/draw UI. Phase 4 adds annotation
 editing and URL-keyed persistence, Draw redo/text/select-and-resize tools, and
 fixes the image clipboard path. Phase 5 adds Draw font controls, crop, PNG
-download/save-as, and closes the Delete-key/swatch verification gaps. The package name stays
+download/save-as, and closes the Delete-key/swatch verification gaps. Phase 6
+adds undoable crops, JPEG/PDF export, double-click text editing and a layer
+panel. The package name stays
 `@tw199501/dsh-browser` (the DSH entry id); only the repository and checkout
 directory are named `dsh-browser-webview`.
 
@@ -77,9 +79,12 @@ Implemented in this snapshot:
   removes the selected shape. **Add to chat draft** inserts a caption and
   attaches the composed PNG as `browser-markup.png`. Text labels have font
   family, size (16/22/28/36/48px) and bold controls. The **Crop** tool takes a
-  drag-selected region with Apply/Cancel (applied crops are baked into a new
-  image and reset the shape history). **Download PNG** and **Save as…** use
-  DSH's `fileActions.save` service; the native save sheet was verified.
+  drag-selected region with Apply/Cancel; applied crops bake into a new image
+  and are undoable/redoable together with the pre-crop image and all shapes.
+  **Export format** selects PNG, JPEG or single-page PDF; **Download** and
+  **Save as…** use DSH's `fileActions.save` service. Double-clicking a text
+  label with the Select tool edits its content and style. The **Layers** panel
+  lists shapes, selects them and moves/deletes entries with Undo/Redo.
 - **Result delivery**: text insertion uses the session-scope `inputActions`
   received by the sidebar slot (`insertText`) and does not submit the message;
   the user reviews the draft and sends it. PNG attachments are feature-detected
@@ -101,19 +106,20 @@ Not implemented yet:
 - Browser identity/user-agent switching, downloads/permission UI, search-engine
   picker, the original Radix/cmdk suggestion popover and settings panels.
 - Host-side DSH agent tools and the CDP-backed automation layer.
-- The original Radix/cmdk suggestion popover, settings panels and original
-  annotation card layout, plus optional Draw polish (editing existing text
-  content, text size handles, a layer panel).
+- The original Radix/cmdk suggestion popover, original annotation card layout,
+  text-size handles, layer visibility toggles and other optional chrome polish.
 
 ## Verified
 
-On 2026-12-15 the Phase 5 bundle was exercised in DSH Desktop 0.3.0-rc.2 on
-macOS: all four colour swatches, Delete-key shape removal after selecting a
-shape, Serif/36px/Bold text, Crop with Apply and Cancel, PNG download and the
-native Save-As sheet. The saved PNGs (164×205) were verified on disk and removed
-afterwards. Phase 4 flows were retained. A persisted annotation was also found
-in DSH's on-disk Local Storage LevelDB; a full process restart was not
-performed. Details are in
+On 2026-12-15 the Phase 6 bundle was exercised in DSH Desktop 0.3.0-rc.2 on
+macOS: double-click text editing, Layers selection and reordering, Crop
+Apply→Undo→Redo restoring the uncropped canvas and shapes, JPEG and PDF
+downloads (verified on disk: 175×190, single PDF page with `/Im0`), and direct
+PDF selection via the native menu. Test exports were removed. Phase 5 checks
+(colour swatches, Delete, font controls, PNG Save As) were already verified;
+a persisted annotation was found in on-disk Local Storage, but a full process
+restart was not performed. Details are in
+[`docs/phase6-verification.md`](docs/phase6-verification.md) and
 [`docs/phase5-verification.md`](docs/phase5-verification.md) and
 [`docs/phase4-verification.md`](docs/phase4-verification.md) and
 [`docs/phase3-verification.md`](docs/phase3-verification.md) and

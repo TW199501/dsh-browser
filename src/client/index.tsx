@@ -120,7 +120,7 @@ export function apply(ctx: ClientContext): void {
       const url = URL.createObjectURL(blob)
       try {
         const result = await fileActions.save(
-          { url, name, mediaType: 'image/png', read: async () => blob },
+          { url, name, mediaType: blob.type || 'image/png', read: async () => blob },
           mode,
         )
         if (result.status === 'cancelled') return { ok: false, status: 'cancelled' }

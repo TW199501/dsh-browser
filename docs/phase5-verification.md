@@ -2,6 +2,10 @@
 
 Date: 2026-12-15 (Asia/Taipei)
 
+> Phase 6 follow-up: layered history now makes Crop undoable, existing text
+> labels can be edited, and JPEG/PDF export plus the Layers panel exist. See
+> [`phase6-verification.md`](phase6-verification.md).
+
 Environment: packaged DeepSeek Harness Desktop 0.3.0-rc.2 on macOS, `desktop`
 profile. Bundle: `@tw199501/dsh-browser` from the linked checkout
 `dsh-browser-webview`. Branch: `feat/phase5-draw-polish`.
