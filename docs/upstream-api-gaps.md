@@ -20,6 +20,20 @@ The `<webview>` DOM element adds `executeJavaScript`, `sendInputEvent`,
 expose `webContents.debugger`, Electron's `session.cookies`, arbitrary IPC, or a
 durable partition.
 
+## Phase 6 recheck — 2026-12-15
+
+The installed `DesktopBrowserBridge` type was re-read after the Harness restart:
+it still has exactly `acquire`, `release` and `onOpenRequested`. DSH's
+user-actions guidance describes a Host operation plus a Client→Host session
+command (`ctx.remote.commands.execute()`); no public Host→Client call was found
+for driving a browser tab from a Host agent tool.
+
+A limited `document.cookie` import (current origin, non-HttpOnly cookies) was
+considered and deliberately not shipped as “Cookie import”: it cannot read an
+existing browser's cookie database, cannot set HttpOnly cookies, and would
+misrepresent login portability while storing credentials in plugin storage.
+The full profile / cookie and debugger requests remain as specified below.
+
 ## 1. Persistent browser profiles and cookie import
 
 ### Needed behaviour

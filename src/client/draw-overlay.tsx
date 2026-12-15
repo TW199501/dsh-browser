@@ -3,6 +3,7 @@ import {
   Copy,
   Crop,
   Download,
+  Layers,
   MessageSquarePlus,
   MousePointer2,
   PenLine,
@@ -14,9 +15,16 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import { copyPngBlobToClipboard, copyPngToClipboardDetailed } from './clipboard'
 import { formatMarkupAsText } from './grab'
+import { jpegBlobToPdf } from './pdf-export'
 import type {
   CapturedScreenshot,
   DeliverResult,
@@ -28,6 +36,7 @@ import type {
 type DrawTool = 'pen' | 'arrow' | 'rect' | 'text'
 type ActiveTool = DrawTool | 'select' | 'crop'
 type FontFamily = 'sans' | 'serif' | 'mono'
+type ExportFormat = 'png' | 'jpeg' | 'pdf'
 
 interface Point {
   x: number
@@ -56,6 +65,7 @@ interface PendingText {
   y: number
   color: string
   value: string
+  editingIndex?: number
 }
 
 interface TransformState {
@@ -65,8 +75,15 @@ interface TransformState {
   original: Stroke
   originalBounds: Bounds
   anchor: Point | null
-  before: Stroke[]
+  before: HistorySnapshot
   changed: boolean
+}
+
+interface HistorySnapshot {
+  image: HTMLImageElement
+  width: number
+  height: number
+  strokes: Stroke[]
 }
 
 interface DrawOverlayProps {
@@ -85,6 +102,11 @@ interface DrawOverlayProps {
 
 const TOOL_COLORS = ['#ef4444', '#f59e0b', '#3b82f6', '#22c55e'] as const
 const TEXT_SIZES = [16, 22, 28, 36, 48] as const
+const EXPORT_FILES: Record<ExportFormat, { name: string; mediaType: string }> = {
+  png: { name: 'browser-markup.png', mediaType: 'image/png' },
+  jpeg: { name: 'browser-markup.jpg', mediaType: 'image/jpeg' },
+  pdf: { name: 'browser-markup.pdf', mediaType: 'application/pdf' },
+}
 const TOOL_BUTTON =
   'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40'
 const TEXT_FONT_FAMILIES: Record<FontFamily, string> = {
@@ -105,6 +127,24 @@ function selectionBounds(start: Point, end: Point): Bounds {
     width: Math.abs(end.x - start.x),
     height: Math.abs(end.y - start.y),
   }
+}
+
+async function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  const flattened = document.createElement('canvas')
+  flattened.width = canvas.width
+  flattened.height = canvas.height
+  const ctx = flattened.getContext('2d')
+  if (ctx === null) return null
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, flattened.width, flattened.height)
+  ctx.drawImage(canvas, 0, 0)
+  return await new Promise<Blob | null>((resolve) => {
+    try {
+      flattened.toBlob((blob) => resolve(blob), 'image/jpeg', 0.92)
+    } catch {
+      resolve(null)
+    }
+  })
 }
 
 function cloneStroke(stroke: Stroke): Stroke {
@@ -203,8 +243,8 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const imageRef = useRef<HTMLImageElement | null>(null)
   const strokesRef = useRef<Stroke[]>([])
-  const undoRef = useRef<Stroke[][]>([])
-  const redoRef = useRef<Stroke[][]>([])
+  const undoRef = useRef<HistorySnapshot[]>([])
+  const redoRef = useRef<HistorySnapshot[]>([])
   const currentStrokeRef = useRef<Stroke | null>(null)
   const activePointerRef = useRef<number | null>(null)
   const selectedIndexRef = useRef<number | null>(null)
@@ -212,7 +252,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   const cropRectRef = useRef<Bounds | null>(null)
   const cropStartRef = useRef<Point | null>(null)
   const toolBeforeCropRef = useRef<ActiveTool>('pen')
-  const [, setHistoryVersion] = useState(0)
+  const [historyVersion, setHistoryVersion] = useState(0)
   const [tool, setTool] = useState<ActiveTool>('pen')
   const [color, setColor] = useState<string>(TOOL_COLORS[0])
   const [ready, setReady] = useState(false)
@@ -223,9 +263,23 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   const [fontSizeCss, setFontSizeCss] = useState<number>(22)
   const [textBold, setTextBold] = useState(false)
   const [cropRect, setCropRect] = useState<Bounds | null>(null)
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('png')
+  const [layersOpen, setLayersOpen] = useState(false)
 
   const bumpHistory = (): void => {
     setHistoryVersion((value) => value + 1)
+  }
+
+  const captureSnapshot = (): HistorySnapshot | null => {
+    const canvas = canvasRef.current
+    const image = imageRef.current
+    if (canvas === null || image === null) return null
+    return {
+      image,
+      width: canvas.width,
+      height: canvas.height,
+      strokes: cloneStrokes(strokesRef.current),
+    }
   }
 
   const redraw = (): void => {
@@ -248,6 +302,22 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     if (tool === 'crop' && cropRectRef.current !== null) {
       drawCropMask(ctx, cropRectRef.current, canvas.width, canvas.height)
     }
+  }
+
+  const restoreSnapshot = (snapshot: HistorySnapshot): void => {
+    const canvas = canvasRef.current
+    if (canvas === null) return
+    imageRef.current = snapshot.image
+    canvas.width = snapshot.width
+    canvas.height = snapshot.height
+    strokesRef.current = cloneStrokes(snapshot.strokes)
+    selectedIndexRef.current = null
+    transformRef.current = null
+    cropStartRef.current = null
+    cropRectRef.current = null
+    setCropRect(null)
+    setPendingText(null)
+    redraw()
   }
 
   useEffect(() => {
@@ -287,16 +357,19 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     }
   }, [screenshot.dataUrl, t])
 
-  const pointFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>): Point | null => {
+  const pointFromClient = (clientX: number, clientY: number): Point | null => {
     const canvas = canvasRef.current
     if (canvas === null) return null
     const rect = canvas.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return null
     return {
-      x: Math.min(canvas.width, Math.max(0, ((event.clientX - rect.left) / rect.width) * canvas.width)),
-      y: Math.min(canvas.height, Math.max(0, ((event.clientY - rect.top) / rect.height) * canvas.height)),
+      x: Math.min(canvas.width, Math.max(0, ((clientX - rect.left) / rect.width) * canvas.width)),
+      y: Math.min(canvas.height, Math.max(0, ((clientY - rect.top) / rect.height) * canvas.height)),
     }
   }
+
+  const pointFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>): Point | null =>
+    pointFromClient(event.clientX, event.clientY)
 
   const startTransform = (
     event: ReactPointerEvent<HTMLCanvasElement>,
@@ -308,6 +381,8 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   ): void => {
     const original = strokesRef.current[index]
     if (original === undefined) return
+    const before = captureSnapshot()
+    if (before === null) return
     transformRef.current = {
       mode,
       index,
@@ -315,7 +390,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       original: cloneStroke(original),
       originalBounds,
       anchor,
-      before: cloneStrokes(strokesRef.current),
+      before,
       changed: false,
     }
     activePointerRef.current = event.pointerId
@@ -380,10 +455,12 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       }
       if (hitIndex < 0) {
         selectedIndexRef.current = null
+        bumpHistory()
         redraw()
         return
       }
       selectedIndexRef.current = hitIndex
+      bumpHistory()
       redraw()
       startTransform(
         event,
@@ -407,6 +484,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     }
 
     selectedIndexRef.current = null
+    bumpHistory()
     const rect = canvas.getBoundingClientRect()
     const width = Math.max(2, 4 * (canvas.width / Math.max(1, rect.width)))
     currentStrokeRef.current = {
@@ -423,6 +501,52 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     }
     event.preventDefault()
     redraw()
+  }
+
+  const onDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>): void => {
+    if (!ready || tool !== 'select') return
+    const canvas = canvasRef.current
+    if (canvas === null) return
+    const ctx = canvas.getContext('2d')
+    if (ctx === null) return
+    const point = pointFromClient(event.clientX, event.clientY)
+    if (point === null) return
+    const padding = Math.max(4, canvas.width / 140)
+    let hitIndex = -1
+    for (let index = strokesRef.current.length - 1; index >= 0; index -= 1) {
+      const shape = strokesRef.current[index]
+      if (shape.tool !== 'text') continue
+      if (pointInBounds(point, strokeBounds(ctx, shape), padding)) {
+        hitIndex = index
+        break
+      }
+    }
+    if (hitIndex < 0) return
+    const shape = strokesRef.current[hitIndex]
+    const rect = canvas.getBoundingClientRect()
+    const cssFontSize = Math.max(
+      12,
+      Math.round(shape.width * (rect.width / Math.max(1, canvas.width))),
+    )
+    const nearestSize = TEXT_SIZES.reduce(
+      (best, size) => (Math.abs(size - cssFontSize) < Math.abs(best - cssFontSize) ? size : best),
+      TEXT_SIZES[0],
+    )
+    selectedIndexRef.current = hitIndex
+    setFontFamily(shape.fontFamily ?? 'sans')
+    setFontSizeCss(nearestSize)
+    setTextBold(shape.fontWeight === 'bold')
+    setPendingText({
+      x: shape.points[0].x,
+      y: shape.points[0].y,
+      color: shape.color,
+      value: shape.text ?? '',
+      editingIndex: hitIndex,
+    })
+    setStatus(t('draw.editHint'))
+    setStatusTone('info')
+    redraw()
+    event.preventDefault()
   }
 
   const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
@@ -474,13 +598,61 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   const deleteSelected = (): void => {
     const index = selectedIndexRef.current
     if (index === null || index >= strokesRef.current.length) return
-    undoRef.current.push(cloneStrokes(strokesRef.current))
+    const before = captureSnapshot()
+    if (before === null) return
+    undoRef.current.push(before)
     redoRef.current = []
     strokesRef.current.splice(index, 1)
     selectedIndexRef.current = null
     bumpHistory()
     setStatus(null)
     redraw()
+  }
+
+  const selectLayer = (index: number): void => {
+    if (index < 0 || index >= strokesRef.current.length) return
+    cropStartRef.current = null
+    cropRectRef.current = null
+    setCropRect(null)
+    setPendingText(null)
+    transformRef.current = null
+    setTool('select')
+    selectedIndexRef.current = index
+    setStatus(t('draw.selectHint'))
+    setStatusTone('info')
+    bumpHistory()
+    redraw()
+  }
+
+  const moveLayer = (index: number, direction: -1 | 1): void => {
+    const target = index + direction
+    if (
+      index < 0 ||
+      index >= strokesRef.current.length ||
+      target < 0 ||
+      target >= strokesRef.current.length
+    ) {
+      return
+    }
+    const before = captureSnapshot()
+    if (before === null) return
+    undoRef.current.push(before)
+    redoRef.current = []
+    const shapes = strokesRef.current
+    const moved = shapes[index]
+    shapes[index] = shapes[target]
+    shapes[target] = moved
+    selectedIndexRef.current = target
+    bumpHistory()
+    setStatus(null)
+    redraw()
+  }
+
+  const layerLabel = (stroke: Stroke): string => {
+    if (stroke.tool === 'text') return stroke.text?.trim().slice(0, 30) || t('draw.text')
+    if (stroke.tool === 'arrow') return t('draw.arrow')
+    if (stroke.tool === 'rect') return t('draw.box')
+    return t('draw.pen')
   }
 
   const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
@@ -527,7 +699,9 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       if (stroke.tool === 'pen') stroke.points.push(point)
       else stroke.points[1] = point
     }
-    undoRef.current.push(cloneStrokes(strokesRef.current))
+    const before = captureSnapshot()
+    if (before === null) return
+    undoRef.current.push(before)
     redoRef.current = []
     strokesRef.current.push(stroke)
     currentStrokeRef.current = null
@@ -545,14 +719,9 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   const undo = (): void => {
     const previous = undoRef.current.pop()
     if (previous === undefined) return
-    redoRef.current.push(cloneStrokes(strokesRef.current))
-    strokesRef.current = cloneStrokes(previous)
-    selectedIndexRef.current = null
-    transformRef.current = null
-    cropStartRef.current = null
-    cropRectRef.current = null
-    setCropRect(null)
-    setPendingText(null)
+    const current = captureSnapshot()
+    if (current !== null) redoRef.current.push(current)
+    restoreSnapshot(previous)
     bumpHistory()
     setStatus(null)
     redraw()
@@ -561,14 +730,9 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   const redo = (): void => {
     const next = redoRef.current.pop()
     if (next === undefined) return
-    undoRef.current.push(cloneStrokes(strokesRef.current))
-    strokesRef.current = cloneStrokes(next)
-    selectedIndexRef.current = null
-    transformRef.current = null
-    cropStartRef.current = null
-    cropRectRef.current = null
-    setCropRect(null)
-    setPendingText(null)
+    const current = captureSnapshot()
+    if (current !== null) undoRef.current.push(current)
+    restoreSnapshot(next)
     bumpHistory()
     setStatus(null)
     redraw()
@@ -583,7 +747,9 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       setStatus(null)
       return
     }
-    undoRef.current.push(cloneStrokes(strokesRef.current))
+    const before = captureSnapshot()
+    if (before === null) return
+    undoRef.current.push(before)
     redoRef.current = []
     strokesRef.current = []
     currentStrokeRef.current = null
@@ -609,7 +775,33 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       12,
       Math.round(fontSizeCss * (canvas.width / Math.max(1, rect.width))),
     )
-    undoRef.current.push(cloneStrokes(strokesRef.current))
+    const before = captureSnapshot()
+    if (before === null) return
+    const editingIndex = pending.editingIndex
+    if (editingIndex !== undefined) {
+      const existing = strokesRef.current[editingIndex]
+      if (existing === undefined || existing.tool !== 'text') {
+        setPendingText(null)
+        return
+      }
+      undoRef.current.push(before)
+      redoRef.current = []
+      strokesRef.current[editingIndex] = {
+        ...existing,
+        color: pending.color,
+        width: fontSize,
+        text,
+        fontFamily,
+        fontWeight: textBold ? 'bold' : 'normal',
+      }
+      selectedIndexRef.current = editingIndex
+      setPendingText(null)
+      bumpHistory()
+      setStatus(null)
+      redraw()
+      return
+    }
+    undoRef.current.push(before)
     redoRef.current = []
     strokesRef.current.push({
       tool: 'text',
@@ -652,15 +844,28 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
   }
 
   const saveImageAction = async (mode: SaveImageMode): Promise<void> => {
-    const blob = await canvasToPng()
+    const spec = EXPORT_FILES[exportFormat]
+    const canvas = canvasRef.current
+    if (canvas === null) return
+    let blob: Blob | null = null
+    if (exportFormat === 'png') {
+      blob = await canvasToPng()
+    } else {
+      const jpeg = await canvasToJpeg(canvas)
+      if (jpeg !== null) {
+        blob = exportFormat === 'pdf'
+          ? await jpegBlobToPdf(jpeg, canvas.width, canvas.height)
+          : jpeg
+      }
+    }
     if (blob === null) {
       setStatusTone('error')
-      setStatus(t('draw.saveFailed', { message: 'PNG encoding failed' }))
+      setStatus(t('draw.saveFailed', { message: 'encoding failed' }))
       return
     }
     if (onSaveImage !== undefined) {
       try {
-        const result = await onSaveImage(blob, 'browser-markup.png', mode)
+        const result = await onSaveImage(blob, spec.name, mode)
         if (result.status === 'cancelled') {
           setStatusTone('info')
           setStatus(t('draw.saveCancelled'))
@@ -692,7 +897,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = 'browser-markup.png'
+      anchor.download = spec.name
       document.body.appendChild(anchor)
       anchor.click()
       anchor.remove()
@@ -747,6 +952,8 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
       setStatus(t('draw.cropTooSmall'))
       return
     }
+    const before = captureSnapshot()
+    if (before === null) return
     // Remove the mask before sampling; the crop result includes every mark.
     cropStartRef.current = null
     cropRectRef.current = null
@@ -787,7 +994,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     canvas.width = width
     canvas.height = height
     strokesRef.current = []
-    undoRef.current = []
+    undoRef.current.push(before)
     redoRef.current = []
     currentStrokeRef.current = null
     selectedIndexRef.current = null
@@ -838,6 +1045,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
     } else {
       setStatus(null)
     }
+    bumpHistory()
     redraw()
   }
 
@@ -948,6 +1156,16 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
         >
           <Trash2 className="size-4" aria-hidden="true" />
         </button>
+        <button
+          type="button"
+          title={t('draw.layers')}
+          aria-label={t('draw.layers')}
+          aria-pressed={layersOpen}
+          className={`${TOOL_BUTTON} ${layersOpen ? 'bg-accent text-accent-foreground' : ''}`}
+          onClick={() => setLayersOpen((value) => !value)}
+        >
+          <Layers className="size-4" aria-hidden="true" />
+        </button>
         <span className="mx-0.5 h-4 w-px shrink-0 bg-border" />
         <button
           type="button"
@@ -959,6 +1177,17 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
           <Copy className="size-3.5" aria-hidden="true" />
           {t('draw.copyImage')}
         </button>
+        <select
+          aria-label={t('draw.exportFormat')}
+          title={t('draw.exportFormat')}
+          value={exportFormat}
+          onChange={(event) => setExportFormat(event.currentTarget.value as ExportFormat)}
+          className="h-7 shrink-0 rounded-md border border-border bg-background px-1 text-xs text-foreground"
+        >
+          <option value="png">PNG</option>
+          <option value="jpeg">JPEG</option>
+          <option value="pdf">PDF</option>
+        </select>
         <button
           type="button"
           className="flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
@@ -999,7 +1228,7 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
           <X className="size-4" aria-hidden="true" />
         </button>
       </div>
-      {tool === 'text' && (
+      {(tool === 'text' || pendingText !== null) && (
         <div
           className="flex flex-wrap items-center gap-2 border-b border-border px-2 py-1 text-[11px] text-muted-foreground"
           data-twdb-draw-fonts=""
@@ -1071,7 +1300,8 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
           </button>
         </div>
       )}
-      <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-background p-2">
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden bg-background p-2">
         <canvas
           ref={canvasRef}
           data-twdb-draw-canvas=""
@@ -1082,14 +1312,91 @@ export function DrawOverlay(props: DrawOverlayProps): React.JSX.Element {
           } outline-none focus-visible:ring-2 focus-visible:ring-ring/50`}
           style={{ maxWidth: '100%', maxHeight: '100%' }}
           onPointerDown={onPointerDown}
+          onDoubleClick={onDoubleClick}
           onPointerMove={onPointerMove}
           onPointerUp={finishPointer}
           onPointerCancel={finishPointer}
         />
-        {!ready && (
-          <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
-            {t('draw.loading')}
-          </div>
+          {!ready && (
+            <div className="absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
+              {t('draw.loading')}
+            </div>
+          )}
+        </div>
+        {layersOpen && (
+          <aside
+            className="flex w-32 flex-none flex-col overflow-hidden border-l border-border bg-background p-2 text-xs"
+            data-twdb-draw-layers={String(historyVersion)}
+          >
+            <div className="flex items-center justify-between gap-1 text-[11px] font-medium">
+              <span>{t('draw.layers')}</span>
+              <span className="text-muted-foreground">{strokesRef.current.length}</span>
+            </div>
+            {strokesRef.current.length === 0 ? (
+              <p className="mt-2 text-[11px] leading-4 text-muted-foreground">
+                {t('draw.layersEmpty')}
+              </p>
+            ) : (
+              <ul className="mt-1.5 min-h-0 flex-1 space-y-1 overflow-y-auto">
+                {strokesRef.current
+                  .map((stroke, index) => ({ stroke, index }))
+                  .reverse()
+                  .map(({ stroke, index }) => (
+                    <li
+                      key={index}
+                      className={`rounded border p-1 ${
+                        selectedIndexRef.current === index
+                          ? 'border-primary bg-accent'
+                          : 'border-border'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        title={layerLabel(stroke)}
+                        className="block w-full truncate text-left"
+                        onClick={() => selectLayer(index)}
+                      >
+                        {layerLabel(stroke)}
+                      </button>
+                      <div className="mt-0.5 flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          aria-label={t('draw.moveLayerUp')}
+                          title={t('draw.moveLayerUp')}
+                          className="h-5 rounded border border-border px-1 text-[11px] leading-none hover:bg-accent disabled:opacity-30"
+                          disabled={index === strokesRef.current.length - 1}
+                          onClick={() => moveLayer(index, 1)}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t('draw.moveLayerDown')}
+                          title={t('draw.moveLayerDown')}
+                          className="h-5 rounded border border-border px-1 text-[11px] leading-none hover:bg-accent disabled:opacity-30"
+                          disabled={index === 0}
+                          onClick={() => moveLayer(index, -1)}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={t('draw.removeLayer')}
+                          title={t('draw.removeLayer')}
+                          className="ml-auto h-5 rounded border border-border px-1 text-[11px] leading-none hover:bg-accent"
+                          onClick={() => {
+                            selectedIndexRef.current = index
+                            deleteSelected()
+                          }}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </aside>
         )}
       </div>
       {pendingText !== null && (
