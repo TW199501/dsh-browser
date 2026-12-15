@@ -117,8 +117,12 @@ Apply→Undo→Redo restoring the uncropped canvas and shapes, JPEG and PDF
 downloads (verified on disk: 175×190, single PDF page with `/Im0`), and direct
 PDF selection via the native menu. Test exports were removed. Phase 5 checks
 (colour swatches, Delete, font controls, PNG Save As) were already verified;
-a persisted annotation was found in on-disk Local Storage, but a full process
-restart was not performed. Details are in
+a persisted annotation was found in on-disk Local Storage. A follow-up on
+2026-12-15 then fully quit and relaunched DSH Desktop (old app/server/PTC
+processes exited; new app/server PIDs and Web GUI port appeared), navigated
+back to `https://example.com/`, and found the probe annotation through
+**檢視標註（1）** with its text, intent and priority intact. Details are in
+[`docs/full-restart-verification.md`](docs/full-restart-verification.md),
 [`docs/phase6-verification.md`](docs/phase6-verification.md) and
 [`docs/phase5-verification.md`](docs/phase5-verification.md) and
 [`docs/phase4-verification.md`](docs/phase4-verification.md) and
@@ -181,10 +185,12 @@ it, and future DSH releases still need re-verification.
    import, and for debugger/automation capabilities (the CDP layer, lease-scoped
    cookie/profile storage). These remain blocked by the bridge; see
    [`docs/upstream-api-gaps.md`](docs/upstream-api-gaps.md).
-2. Add Host-side DSH tools and a Host/Client command channel for agent control,
-   with the CDP limitation documented in the feasibility note.
-3. Optional polish: Draw font controls/crop and a file-save dialog, the
-   original annotation card layout, and more original chrome details.
+2. When those APIs exist, add Host-side DSH tools and a Host/Client command
+   channel for agent control, with the CDP limitation documented in the
+   feasibility note.
+3. Optional local polish: Layers visibility toggle, text-size handles,
+   per-format Save As tests, release automation / CHANGELOG, and more original
+   chrome details.
 
 ## License and attribution
 
