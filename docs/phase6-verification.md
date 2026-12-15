@@ -6,6 +6,10 @@ Environment: packaged DeepSeek Harness Desktop 0.3.0-rc.2 on macOS, `desktop`
 profile. Bundle: `@tw199501/dsh-browser` from the linked checkout
 `dsh-browser-webview`. Branch: `feat/phase6-draw-history-export`.
 
+> Full-restart follow-up (2026-12-15, after `v0.6.0` was tagged): DSH Desktop
+> was completely quit and relaunched, and the example.com annotation survived.
+> See [`full-restart-verification.md`](full-restart-verification.md).
+
 ## What was added
 
 - **Undoable crop**: Undo/Redo history now stores the image, canvas dimensions
@@ -71,8 +75,8 @@ profile. Bundle: `@tw199501/dsh-browser` from the linked checkout
   delete are present. Up-move was not separately clicked (down-move was).
 - Undo/redo of the text edit itself was not separately clicked; it uses the
   same snapshot path as the verified shape edits.
-- A full DSH Desktop process restart was still not directly performed; the
-  annotation persistence evidence remains the on-disk LevelDB read and the
-  earlier plugin reload / tab remount / navigation checks.
+- A full DSH Desktop process restart was not part of this Phase 6 run; it was
+  completed afterwards on the same commit and passed. See
+  [`full-restart-verification.md`](full-restart-verification.md).
 - Upstream gaps (persistent profiles/cookies, CDP/debugger, Host-side agent
   tools) remain as documented; no fake implementation was added.

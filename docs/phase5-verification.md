@@ -72,12 +72,12 @@ profile. Bundle: `@tw199501/dsh-browser` from the linked checkout
 
 ## Limits / not exercised
 
-- **A full DSH Desktop process restart was not performed.** This agent session
-  runs inside DSH Desktop, so quitting the process would terminate the
-  session executing the test. The persisted annotation was verified in the
-  on-disk Local Storage LevelDB and earlier across plugin reload/tab remount/
-  navigation; a manually restarted app is the remaining confirmation. Cmd+R
-  did not produce an observable reload in this Electron window.
+- **Full process restart (completed later).** At the time of this Phase 5 run
+  the annotation was verified in on-disk Local Storage and across plugin
+  reload/tab remount/navigation, but a full DSH Desktop process restart had not
+  been performed. The 2026-12-15 follow-up fully quit and relaunched DSH and
+  the annotation survived; see
+  [`full-restart-verification.md`](full-restart-verification.md).
 - Crop works by rasterizing the cropped result; shapes are intentionally reset
   after applying (Undo history is reset).
 - PDF/JPEG export and multi-step undo across a crop are not implemented.

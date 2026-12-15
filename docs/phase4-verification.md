@@ -81,8 +81,10 @@ exercised on `https://example.com/`.
 
 ## Current limits / not exercised
 
-- Persistence was verified across plugin reload, tab close/reopen and
-  navigation; a full DSH Desktop process restart was not performed. The storage
+- Persistence was initially verified across plugin reload, tab close/reopen and
+  navigation; a full DSH Desktop process restart was later completed on
+  2026-12-15 and also passed (see
+  [`full-restart-verification.md`](full-restart-verification.md)). The storage
   stores sanitized URLs only (query and fragment are stripped).
 - Delete/Backspace for the selected Draw shape and the four colour swatches
   were not individually exercised in this run.
