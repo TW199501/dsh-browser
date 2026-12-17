@@ -23,6 +23,25 @@ name stays
 `@tw199501/dsh-browser` (the DSH entry id); only the repository and checkout
 directory are named `dsh-browser-webview`.
 
+## Progress at a glance (v0.7.0)
+
+| Capability | Status | Notes |
+| --- | --- | --- |
+| Browser UI | **Done** | Multi-tab `<webview>`, omnibox/search, history, Find, viewport presets, context menu. |
+| Capture / review | **Done** | Grab, Annotate, Draw, chat-draft handoff and clipboard paths. |
+| Draw | **Done** | Pen/arrow/rectangle/text, resize/select, Undo/Redo, crop, fonts, text editing, layers, visibility and PNG/JPEG/PDF export. |
+| Local data | **Done** | Annotations and history persist in DSH's `localStorage`; JSON backup/merge is available. |
+| Session profiles | **Partial** | Named profiles isolate tabs within the current DSH process; profile names persist, but browser partitions do not. |
+| Persistent profiles | **Blocked by DSH Desktop** | The bridge only returns process-local partitions; no durable profile/session API exists. |
+| Cookie import | **Blocked by DSH Desktop** | No session-cookie API; HttpOnly cookies and an existing browser cookie database cannot be read or imported. No partial `document.cookie` shim is shipped. |
+| CDP / debugger automation | **Blocked by DSH Desktop** | The webview DOM has no `webContents.debugger`; no lease-scoped automation API exists. |
+| Host-side agent tools | **Blocked by DSH Desktop** | The browser is Client-only; there is no Host tool or Host→Client command channel. Chat delivery is a user-triggered draft insert. |
+
+### Still implementable without changing DSH
+
+- Optional plugin-only polish: more original chrome details, accessibility/keyboard improvements and additional UI test coverage.
+- The four **Blocked by DSH Desktop** rows cannot be completed inside this plugin; concrete API requests are in [`docs/upstream-api-gaps.md`](docs/upstream-api-gaps.md).
+
 Implemented in this snapshot:
 
 - TypeScript/TSX sources built with esbuild and Tailwind CSS 4 into a single

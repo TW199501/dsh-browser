@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Orca browser",
-    "description": "Adds a browser tab to the right Sidebar that uses DSH Desktop's leased webview bridge. Phase 0 supports basic navigation (back, forward, reload, address bar). Open the right Sidebar guide and choose Orca browser. DSH Desktop only; persistent profiles, cookie import and agent tools are not part of this build."
+    "description": "Orca-style multi-tab browser in the DSH Desktop right Sidebar: omnibox and search, history, Find, viewport presets, session profiles, Grab/Annotate/Draw markup (layers, crop, PNG/JPEG/PDF), and JSON backup for annotations and history. Phase 7 / v0.7.0; DSH Desktop only. Persistent profiles, cookie import, CDP and Host-side agent tools are upstream-blocked and not implemented; see the README for details."
   }
 }
