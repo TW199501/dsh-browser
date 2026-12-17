@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Orca 瀏覽器",
-    "description": "在右側邊欄新增瀏覽器分頁，使用 DSH Desktop 的 lease webview bridge。Phase 0 支援基本導航（上一頁、下一頁、重新載入、網址列）。開啟右側邊欄導覽頁並選擇 Orca 瀏覽器。僅支援 DSH Desktop；此版本尚未包含持久 Profile、cookie 匯入與 agent 工具。"
+    "description": "Orca 風格的右側邊欄多分頁瀏覽器：網址列與搜尋、瀏覽歷史、Find、視埠預設、工作階段 Profile、Grab／標註／Draw 畫記（圖層、裁切、PNG／JPEG／PDF），以及標註與歷史的 JSON 備份。Phase 7／v0.7.0；僅支援 DSH Desktop。持久 Profile、Cookie 匯入、CDP 與 Host-side agent 工具受 DSH Desktop 上游 API 限制，尚未實作；詳見 README。"
   }
 }
